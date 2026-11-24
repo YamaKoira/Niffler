@@ -1,6 +1,7 @@
 use crate::paths;
 use serde::{Deserialize, Serialize};
 use std::fs;
+use toml_edit::{value, Array, ArrayOfTables, DocumentMut, Item, Table, Value};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
@@ -8,12 +9,17 @@ pub struct General {
     /// Which gallery-dl to run. "bin\gallery-dl.exe" is relative to the Niffler folder,
     /// a bare name like "gallery-dl" is looked up on PATH.
     pub gallery_dl: String,
-    /// Where downloads go. gallery-dl adds its own sub-folders (site, artist, ...) below it.
+    /// Where downloads go. gallery-dl adds its own sub-folders (site, artist, ...) below it,
+    /// unless `flat_folders` is on.
     pub default_dir: String,
-    /// Remember what was downloaded, so the next run of the same gallery only fetches what is new.
-    pub use_archive: bool,
     /// Extra gallery-dl options, added to every download, e.g. "--sleep 1".
     pub extra_args: String,
+    /// gallery-dl's file name format, e.g. "{id}_{num}.{extension}". Empty = gallery-dl's own default.
+    pub filename: String,
+    /// true = no sub-folders: every file goes directly into the download folder.
+    pub flat_folders: bool,
+    /// Remember what was downloaded, so the next run of the same gallery only fetches what is new.
+    pub use_archive: bool,
 }
 
 impl Default for General {
@@ -21,8 +27,41 @@ impl Default for General {
         General {
             gallery_dl: paths::GALLERY_DL_SETTING.into(),
             default_dir: paths::default_download_setting(),
-            use_archive: true,
             extra_args: String::new(),
+            filename: String::new(),
+            flat_folders: false,
+            use_archive: true,
+        }
+    }
+}
+
+/// One site rule. The first rule whose pattern matches the link decides.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Site {
+    pub patterns: Vec<String>,
+    /// Empty = the default folder.
+    pub dir: String,
+    pub args: String,
+    /// true = this rule's flags are added on top of the default flags.
+    pub inherit_args: bool,
+    /// Empty = follow the general setting.
+    pub filename: String,
+    /// None = follow the general setting; Some(true/false) = this site decides.
+    pub flat_folders: Option<bool>,
+    pub use_archive: Option<bool>,
+}
+
+impl Default for Site {
+    fn default() -> Self {
+        Site {
+            patterns: vec![],
+            dir: String::new(),
+            args: String::new(),
+            inherit_args: true,
+            filename: String::new(),
+            flat_folders: None,
+            use_archive: None,
         }
     }
 }
@@ -31,6 +70,18 @@ impl Default for General {
 #[serde(default)]
 pub struct Settings {
     pub general: General,
+    pub site: Vec<Site>,
+}
+
+/// What a link resolves to after matching it against the site rules.
+#[derive(Debug, PartialEq)]
+pub struct Resolved {
+    pub dir: String,
+    pub flat: bool,
+    pub archive: bool,
+    pub filename: String,
+    pub args: Vec<String>,
+    pub matched: Option<String>,
 }
 
 impl Settings {
@@ -53,14 +104,48 @@ impl Settings {
         toml::from_str(&text).map_err(|e| e.to_string())
     }
 
-    /// The download folder with %VARIABLES% filled in (an empty setting means Downloads).
-    pub fn download_dir(&self) -> String {
-        let dir = self.general.default_dir.trim();
-        if dir.is_empty() {
-            paths::default_download_dir()
-        } else {
-            paths::expand_env(dir)
+    /// Everything that applies to one link: folder, flags, file names, archive.
+    pub fn resolve(&self, url: &str) -> Resolved {
+        let g = &self.general;
+        let lower = url.to_lowercase();
+        let matched = self
+            .site
+            .iter()
+            .find_map(|site| site.patterns.iter().find(|p| wildcard(&p.to_lowercase(), &lower)).map(|p| (site, p)));
+        match matched {
+            Some((site, pattern)) => {
+                let dir = if site.dir.trim().is_empty() { &g.default_dir } else { &site.dir };
+                let mut args = if site.inherit_args { split_args(&g.extra_args) } else { vec![] };
+                args.extend(split_args(&site.args));
+                let filename = if site.filename.trim().is_empty() { &g.filename } else { &site.filename };
+                Resolved {
+                    dir: expand_dir(dir),
+                    flat: site.flat_folders.unwrap_or(g.flat_folders),
+                    archive: site.use_archive.unwrap_or(g.use_archive),
+                    filename: filename.trim().to_string(),
+                    args,
+                    matched: Some(pattern.clone()),
+                }
+            }
+            None => Resolved {
+                dir: expand_dir(&g.default_dir),
+                flat: g.flat_folders,
+                archive: g.use_archive,
+                filename: g.filename.trim().to_string(),
+                args: split_args(&g.extra_args),
+                matched: None,
+            },
         }
+    }
+}
+
+/// A folder setting with %VARIABLES% filled in (empty means Downloads).
+fn expand_dir(setting: &str) -> String {
+    let dir = setting.trim();
+    if dir.is_empty() {
+        paths::default_download_dir()
+    } else {
+        paths::expand_env(dir)
     }
 }
 
@@ -95,6 +180,199 @@ pub fn split_args(s: &str) -> Vec<String> {
     out
 }
 
+/// `*` and `?` wildcards, nothing else.
+pub fn wildcard(pat: &str, text: &str) -> bool {
+    let p: Vec<char> = pat.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let (mut pi, mut ti) = (0, 0);
+    let (mut star, mut mark) = (None, 0);
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some(pi);
+            mark = ti;
+            pi += 1;
+        } else if let Some(s) = star {
+            pi = s + 1;
+            mark += 1;
+            ti = mark;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+// ---------------------------------------------------------------- saving
+//
+// The settings page sends the whole settings object. We do NOT regenerate the
+// file: we edit the current file in place, so your comments, spacing and any
+// keys the page doesn't know about survive.
+
+fn check(settings: &Settings) -> Result<(), String> {
+    let bad = |s: &str| s.contains('\n') || s.contains('\r');
+    let g = &settings.general;
+    if g.default_dir.trim().is_empty() {
+        return Err("The default download folder can't be empty.".into());
+    }
+    for (name, v) in [
+        ("gallery-dl path", &g.gallery_dl),
+        ("default folder", &g.default_dir),
+        ("default flags", &g.extra_args),
+        ("file name format", &g.filename),
+    ] {
+        if bad(v) {
+            return Err(format!("The {name} can't contain line breaks."));
+        }
+    }
+    for (i, site) in settings.site.iter().enumerate() {
+        let n = i + 1;
+        if site.patterns.is_empty() || site.patterns.iter().any(|p| p.trim().is_empty()) {
+            return Err(format!("Site #{n} needs at least one pattern (and no empty ones)."));
+        }
+        if bad(&site.dir) || bad(&site.args) || bad(&site.filename) || site.patterns.iter().any(|p| bad(p)) {
+            return Err(format!("Site #{n} contains a line break."));
+        }
+    }
+    Ok(())
+}
+
+/// Sets a key, but leaves the line exactly as the user wrote it when nothing changed,
+/// and keeps a trailing comment when it did.
+fn set_value(t: &mut Table, key: &str, new: Value, same: bool) {
+    if same {
+        return;
+    }
+    let mut v = new;
+    if let Some(old) = t.get(key).and_then(Item::as_value) {
+        *v.decor_mut() = old.decor().clone();
+    }
+    t[key] = Item::Value(v);
+}
+
+fn set_str(t: &mut Table, key: &str, val: &str) {
+    set_value(t, key, Value::from(val), t.get(key).and_then(Item::as_str) == Some(val));
+}
+
+fn set_bool(t: &mut Table, key: &str, val: bool) {
+    set_value(t, key, Value::from(val), t.get(key).and_then(Item::as_bool) == Some(val));
+}
+
+/// Writes the value, or removes the key when the value is empty.
+fn set_or_remove(t: &mut Table, key: &str, val: &str) {
+    if val.trim().is_empty() {
+        t.remove(key);
+    } else {
+        set_str(t, key, val);
+    }
+}
+
+/// Pure text-in, text-out, so it can be tested without touching any file.
+pub fn apply(current: &str, new: &Settings) -> Result<String, String> {
+    let mut doc: DocumentMut = current
+        .parse()
+        .map_err(|e| format!("settings.toml is not valid TOML, so it was left untouched: {e}"))?;
+
+    if !doc.contains_key("general") {
+        doc["general"] = Item::Table(Table::new());
+    }
+    let general = doc["general"].as_table_mut().ok_or("[general] in settings.toml is not a table")?;
+    let g = &new.general;
+    set_str(general, "gallery_dl", &g.gallery_dl);
+    set_str(general, "default_dir", &g.default_dir);
+    set_str(general, "extra_args", &g.extra_args);
+    // These keys are only written when they are already in the file or differ from the
+    // default, so saving never adds lines you didn't ask for.
+    let d = General::default();
+    if general.contains_key("filename") || g.filename != d.filename {
+        set_str(general, "filename", &g.filename);
+    }
+    if general.contains_key("flat_folders") || g.flat_folders != d.flat_folders {
+        set_bool(general, "flat_folders", g.flat_folders);
+    }
+    if general.contains_key("use_archive") || g.use_archive != d.use_archive {
+        set_bool(general, "use_archive", g.use_archive);
+    }
+
+    if new.site.is_empty() {
+        doc.remove("site");
+    } else {
+        if !doc.contains_key("site") {
+            doc["site"] = Item::ArrayOfTables(ArrayOfTables::new());
+        }
+        let sites = doc["site"].as_array_of_tables_mut().ok_or("'site' in settings.toml is not a list of [[site]] tables")?;
+        for (i, site) in new.site.iter().enumerate() {
+            if i >= sites.len() {
+                sites.push(Table::new());
+            }
+            let t = sites.get_mut(i).expect("just ensured it exists");
+            let wanted: Vec<&str> = site.patterns.iter().map(|p| p.trim()).collect();
+            let unchanged = t
+                .get("patterns")
+                .and_then(Item::as_array)
+                .map(|a| a.iter().map(|v| v.as_str().unwrap_or("")).eq(wanted.iter().copied()))
+                .unwrap_or(false);
+            if !unchanged {
+                let mut patterns = Array::new();
+                for p in &wanted {
+                    patterns.push(*p);
+                }
+                let mut v = Value::from(patterns);
+                if let Some(old) = t.get("patterns").and_then(Item::as_value) {
+                    *v.decor_mut() = old.decor().clone();
+                }
+                t["patterns"] = Item::Value(v);
+            }
+            set_or_remove(t, "dir", &site.dir);
+            set_or_remove(t, "args", &site.args);
+            set_or_remove(t, "filename", &site.filename);
+            for (key, choice) in [("flat_folders", site.flat_folders), ("use_archive", site.use_archive)] {
+                match choice {
+                    None => {
+                        t.remove(key); // absent = follow the general setting
+                    }
+                    Some(b) => set_bool(t, key, b),
+                }
+            }
+            if site.inherit_args {
+                t.remove("inherit_args"); // true is the default
+            } else if t.get("inherit_args").and_then(Item::as_bool) != Some(false) {
+                t["inherit_args"] = value(false);
+            }
+        }
+        while sites.len() > new.site.len() {
+            sites.remove(sites.len() - 1);
+        }
+    }
+    Ok(doc.to_string())
+}
+
+/// Validates, edits settings.toml in place, keeps a backup in the Niffler data folder.
+pub fn save(new: &Settings) -> Result<(), String> {
+    check(new)?;
+    let path = paths::settings_path();
+    let current = fs::read_to_string(&path).unwrap_or_else(|_| starter_file());
+    let updated = apply(&current, new)?;
+    // Never write something we couldn't read back.
+    toml::from_str::<Settings>(&updated).map_err(|e| format!("internal error, nothing saved: {e}"))?;
+
+    if path.exists() {
+        let _ = fs::create_dir_all(paths::data_dir());
+        let _ = fs::copy(&path, paths::data_dir().join("settings.backup.toml"));
+    }
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let tmp = path.with_extension("toml.tmp");
+    fs::write(&tmp, updated).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+    fs::rename(&tmp, &path).map_err(|e| format!("cannot replace {}: {e}", path.display()))
+}
+
 /// What Niffler's own gallery-dl.conf starts as. gallery-dl reads JSON; logins and
 /// tokens go under "extractor" -> the site's name.
 const GALLERY_CONF_STARTER: &str = "{\n    \"extractor\": {}\n}\n";
@@ -103,17 +381,28 @@ fn starter_file() -> String {
     format!(
         r#"# Niffler settings. Save the file and the next download uses it.
 # Paths use 'single quotes' so backslashes are taken literally.
+# The Niffler settings page (toolbar icon, Status, Settings) edits this file and keeps your comments.
 
 [general]
 # Relative paths are relative to the Niffler folder; a bare name is looked up on PATH.
 gallery_dl = '{gallery_dl}'
 {vars_note}
 default_dir = '{downloads}'
-use_archive = true          # true = remember what was downloaded, so re-running a gallery only fetches what is new
 extra_args = ""             # extra gallery-dl options for every download, e.g. "--sleep 1"
+# filename = ""             # gallery-dl file name format, e.g. "{{id}}_{{num}}.{{extension}}" (empty = gallery-dl's default)
+# flat_folders = false      # true = no sub-folders: everything goes directly into the download folder
+use_archive = true          # true = remember what was downloaded, so re-running a gallery only fetches what is new
+
+# Site rules: the first rule whose pattern matches the link wins. Patterns match the whole
+# link, * = anything, ? = one character. Example:
+# [[site]]
+# patterns = ["*pixiv.net*"]
+# dir = '{example_dir}'
+# args = "--sleep 2"
 "#,
         gallery_dl = paths::GALLERY_DL_SETTING,
         downloads = paths::default_download_setting(),
+        example_dir = if cfg!(windows) { r"%USERPROFILE%\Pictures\Pixiv" } else { "%HOME%/Pictures/Pixiv" },
         vars_note = if cfg!(windows) {
             "# Folders can use Windows variables such as %USERPROFILE%, so no user name is stored here."
         } else {
@@ -126,12 +415,17 @@ extra_args = ""             # extra gallery-dl options for every download, e.g. 
 mod tests {
     use super::*;
 
+    fn site(patterns: &[&str]) -> Site {
+        Site { patterns: patterns.iter().map(|s| s.to_string()).collect(), ..Site::default() }
+    }
+
     #[test]
     fn the_starter_file_loads_and_says_what_the_defaults_say() {
         let s: Settings = toml::from_str(&starter_file()).unwrap();
         assert_eq!(s, Settings::default());
         assert!(s.general.use_archive);
         assert_eq!(s.general.extra_args, "");
+        assert!(s.site.is_empty(), "the example rule is commented out");
     }
 
     #[test]
@@ -144,13 +438,11 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_folder_means_downloads_and_variables_expand() {
-        let mut s = Settings::default();
-        s.general.default_dir = "  ".into();
-        assert_eq!(s.download_dir(), paths::default_download_dir());
-        std::env::set_var("NIFFLER_TEST_HOME", "/home/someone");
-        s.general.default_dir = "%NIFFLER_TEST_HOME%/Pics".into();
-        assert_eq!(s.download_dir(), "/home/someone/Pics");
+    fn a_0_1_0_settings_file_still_loads() {
+        let old = "[general]\ngallery_dl = 'gallery-dl'\ndefault_dir = '%HOME%/Downloads'\nuse_archive = true\nextra_args = \"--sleep 1\"\n";
+        let s: Settings = toml::from_str(old).unwrap();
+        assert_eq!(s.general.extra_args, "--sleep 1");
+        assert!(s.site.is_empty());
     }
 
     #[test]
@@ -165,5 +457,175 @@ mod tests {
     fn the_gallery_conf_starter_is_valid_json() {
         let v: serde_json::Value = serde_json::from_str(GALLERY_CONF_STARTER).unwrap();
         assert!(v["extractor"].is_object());
+    }
+
+    #[test]
+    fn wildcards_match_the_whole_link() {
+        assert!(wildcard("*pixiv.net*", "https://www.pixiv.net/en/artworks/1"));
+        assert!(wildcard("https://x.test/?", "https://x.test/a"));
+        assert!(!wildcard("https://x.test/?", "https://x.test/ab"));
+        assert!(!wildcard("pixiv.net", "https://www.pixiv.net/"), "no stars: must match everything");
+        assert!(wildcard("*", ""));
+        assert!(wildcard("a**", "a"));
+        assert!(!wildcard("*.png", "https://x.test/a.png?x=1"));
+    }
+
+    #[test]
+    fn the_first_matching_rule_wins_and_decides_everything() {
+        std::env::set_var("NIFFLER_TEST_PICS", "/home/p");
+        let mut s = Settings::default();
+        s.general.default_dir = "/dl".into();
+        s.general.extra_args = "--sleep 1".into();
+        s.general.filename = "{id}.{extension}".into();
+        let mut first = site(&["*pixiv.net*", "*fanbox.cc*"]);
+        first.dir = "%NIFFLER_TEST_PICS%/Pixiv".into();
+        first.args = "--cookies-from-browser firefox".into();
+        first.flat_folders = Some(true);
+        first.use_archive = Some(false);
+        let mut second = site(&["*pixiv*"]);
+        second.dir = "/never".into();
+        s.site = vec![first, second];
+
+        let r = s.resolve("https://WWW.Pixiv.net/en/artworks/1");
+        assert_eq!(r.dir, "/home/p/Pixiv");
+        assert_eq!(r.args, ["--sleep", "1", "--cookies-from-browser", "firefox"], "default flags come first");
+        assert!(r.flat);
+        assert!(!r.archive);
+        assert_eq!(r.filename, "{id}.{extension}", "no site filename: follows the general one");
+        assert_eq!(r.matched.as_deref(), Some("*pixiv.net*"));
+
+        let other = s.resolve("https://example.org/gallery/1");
+        assert_eq!(other.dir, "/dl");
+        assert_eq!(other.args, ["--sleep", "1"]);
+        assert!(!other.flat);
+        assert!(other.archive);
+        assert_eq!(other.matched, None);
+    }
+
+    #[test]
+    fn a_rule_can_start_from_scratch_and_override_the_file_name() {
+        let mut s = Settings::default();
+        s.general.extra_args = "--sleep 1".into();
+        s.general.filename = "{id}.{extension}".into();
+        let mut rule = site(&["*x.test*"]);
+        rule.inherit_args = false;
+        rule.args = "--no-mtime".into();
+        rule.filename = " {filename}.{extension} ".into();
+        s.site = vec![rule];
+        let r = s.resolve("https://x.test/a");
+        assert_eq!(r.args, ["--no-mtime"]);
+        assert_eq!(r.filename, "{filename}.{extension}");
+        assert_eq!(r.dir, expand_dir(&s.general.default_dir), "no folder in the rule: the default one");
+    }
+
+    #[test]
+    fn an_empty_folder_means_downloads_and_variables_expand() {
+        assert_eq!(expand_dir("  "), paths::default_download_dir());
+        std::env::set_var("NIFFLER_TEST_HOME", "/home/someone");
+        assert_eq!(expand_dir("%NIFFLER_TEST_HOME%/Pics"), "/home/someone/Pics");
+    }
+
+    const HAND_WRITTEN: &str = r#"# my own notes
+[general]
+gallery_dl = 'gallery-dl'   # from pacman
+default_dir = '/dl'
+extra_args = ""
+use_archive = true  # keep this on
+
+# Site rules
+[[site]]
+patterns = ["*a.test*"]  # first
+dir = '/a'
+"#;
+
+    #[test]
+    fn saving_without_changes_leaves_the_file_byte_for_byte() {
+        let s: Settings = toml::from_str(HAND_WRITTEN).unwrap();
+        assert_eq!(apply(HAND_WRITTEN, &s).unwrap(), HAND_WRITTEN);
+    }
+
+    #[test]
+    fn saving_a_change_keeps_comments_and_other_lines() {
+        let mut s: Settings = toml::from_str(HAND_WRITTEN).unwrap();
+        s.general.default_dir = "/new".into();
+        s.general.use_archive = false;
+        s.site[0].use_archive = Some(true);
+        let out = apply(HAND_WRITTEN, &s).unwrap();
+        assert!(out.contains("# my own notes"));
+        assert!(out.contains("gallery_dl = 'gallery-dl'   # from pacman"), "untouched lines stay exactly as written");
+        assert!(out.contains("default_dir = \"/new\""));
+        assert!(out.contains("use_archive = false  # keep this on"), "a trailing comment survives a change");
+        assert!(out.contains("# Site rules"));
+        assert!(out.contains("patterns = [\"*a.test*\"]  # first"));
+        let back: Settings = toml::from_str(&out).unwrap();
+        assert_eq!(back, s, "what was saved reads back identically");
+    }
+
+    #[test]
+    fn rules_can_be_added_changed_reordered_and_removed() {
+        let mut s: Settings = toml::from_str(HAND_WRITTEN).unwrap();
+        let mut b = site(&["*b.test*", "*c.test*"]);
+        b.args = "--sleep 2".into();
+        b.inherit_args = false;
+        b.flat_folders = Some(true);
+        b.filename = "{id}.{extension}".into();
+        s.site.push(b);
+        let out = apply(HAND_WRITTEN, &s).unwrap();
+        assert_eq!(toml::from_str::<Settings>(&out).unwrap(), s);
+        assert!(out.contains("inherit_args = false"));
+
+        s.site.reverse();
+        let out2 = apply(&out, &s).unwrap();
+        assert_eq!(toml::from_str::<Settings>(&out2).unwrap(), s);
+
+        s.site.clear();
+        let out3 = apply(&out2, &s).unwrap();
+        assert!(!out3.contains("[[site]]"));
+        assert_eq!(toml::from_str::<Settings>(&out3).unwrap(), s);
+
+        // a rule that goes back to "follow the general setting" loses those keys
+        let mut s2: Settings = toml::from_str(&out).unwrap();
+        s2.site[1].flat_folders = None;
+        s2.site[1].filename = String::new();
+        s2.site[1].inherit_args = true;
+        let out4 = apply(&out, &s2).unwrap();
+        assert!(!out4.contains("flat_folders"));
+        assert!(!out4.contains("inherit_args"));
+    }
+
+    #[test]
+    fn optional_general_keys_are_not_added_unless_they_differ() {
+        let mut s = Settings::default();
+        let bare = "[general]\ngallery_dl = 'gallery-dl'\ndefault_dir = 'D'\nextra_args = \"\"\n";
+        s.general.gallery_dl = "gallery-dl".into();
+        s.general.default_dir = "D".into();
+        let out = apply(bare, &s).unwrap();
+        assert!(!out.contains("filename") && !out.contains("flat_folders") && !out.contains("use_archive"));
+        s.general.flat_folders = true;
+        assert!(apply(bare, &s).unwrap().contains("flat_folders = true"));
+    }
+
+    #[test]
+    fn broken_files_and_bad_settings_are_refused() {
+        let s = Settings::default();
+        assert!(apply("[general\nbroken", &s).unwrap_err().contains("left untouched"));
+        assert!(apply("general = 3", &s).is_err());
+        assert!(check(&s).is_ok());
+
+        let mut empty_dir = Settings::default();
+        empty_dir.general.default_dir = "  ".into();
+        assert!(check(&empty_dir).unwrap_err().contains("can't be empty"));
+
+        let mut newline = Settings::default();
+        newline.general.filename = "a\nb".into();
+        assert!(check(&newline).unwrap_err().contains("line breaks"));
+
+        let mut no_pattern = Settings::default();
+        no_pattern.site = vec![Site::default()];
+        assert!(check(&no_pattern).unwrap_err().contains("Site #1 needs"));
+        no_pattern.site = vec![site(&["*a*", " "])];
+        assert!(check(&no_pattern).is_err());
+        no_pattern.site = vec![Site { dir: "a\r\nb".into(), ..site(&["*a*"]) }];
+        assert!(check(&no_pattern).unwrap_err().contains("line break"));
     }
 }

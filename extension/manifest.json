@@ -1,11 +1,12 @@
 {
   "manifest_version": 2,
   "name": "Niffler",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Right-click anything shiny and Niffler collects the whole gallery, using gallery-dl.",
   "icons": { "96": "icon.png" },
   "permissions": ["contextMenus", "nativeMessaging"],
   "background": { "scripts": ["config.js", "background.js"] },
+  "options_ui": { "page": "options/options.html", "open_in_tab": true },
   "browser_action": {
     "default_icon": { "96": "icons/idle.png" },
     "default_title": "Niffler",

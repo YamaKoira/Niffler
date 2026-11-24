@@ -128,6 +128,11 @@ $("clear").addEventListener("click", async () => {
   load();
 });
 
+$("settings").addEventListener("click", () => {
+  browser.runtime.openOptionsPage();
+  window.close();
+});
+
 $("open-settings").addEventListener("click", async () => {
   const r = await host({ type: "open_settings" }).catch((e) => ({ ok: false, error: String(e) }));
   say(r.ok ? "" : "Could not open settings.toml: " + r.error, "bad");

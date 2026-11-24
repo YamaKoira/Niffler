@@ -1,0 +1,72 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Niffler settings</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Niffler settings</h1>
+      <p class="muted">Saved to <code id="path">...</code>. You can still edit that file by hand: your comments are kept when you save here.</p>
+    </header>
+
+    <div id="banner" class="banner bad" hidden></div>
+
+    <section class="card">
+      <h2>General</h2>
+      <label class="field">
+        <span class="label">Download folder</span>
+        <span class="with-button"><input id="default-dir" type="text" spellcheck="false" title="Environment variables work here, for example %USERPROFILE%\Downloads on Windows or %HOME%/Downloads on Linux"><button id="browse-default" class="btn" type="button">Browse...</button></span>
+      </label>
+      <div class="field">
+        <span class="label">Flags</span>
+        <div id="default-flags"></div>
+      </div>
+      <div class="field">
+        <span class="label">Files</span>
+        <span class="inline-fields">
+          <label class="check" title="Ticked: gallery-dl remembers what it downloaded, so running the same gallery again only fetches what is new."><input id="use-archive" type="checkbox"> Skip files downloaded before</label>
+          <label class="check" title="Ticked: every file goes directly into the download folder. Unticked: gallery-dl makes its own sub-folders (site, artist, post ...) below it."><input id="flat-folders" type="checkbox"> No sub-folders</label>
+        </span>
+      </div>
+      <label class="field">
+        <span class="label">File names</span>
+        <input id="filename" type="text" spellcheck="false" placeholder="Empty = gallery-dl's own default, for example {id}_{num}.{extension}" title="gallery-dl's file name format. {id}, {num}, {title}, {filename} and {extension} are common; the available names differ by site.">
+      </label>
+      <details>
+        <summary>Advanced</summary>
+        <label class="field"><span class="label">gallery-dl program</span><input id="gallery-dl" type="text" spellcheck="false"></label>
+        <p class="muted">Relative paths are relative to the Niffler folder; a bare name like <code>gallery-dl</code> is looked up on PATH.</p>
+      </details>
+    </section>
+
+    <section>
+      <div class="section-head">
+        <h2>Sites</h2>
+        <button id="add-site" class="btn primary" type="button">Add site</button>
+      </div>
+      <p class="muted">The first rule that matches a link wins. Several patterns per rule are fine, separated by commas or spaces. They match the whole link: <code>*</code> = anything, <code>?</code> = one character. A rule's flags are added on top of the default flags unless you untick "Start from the default flags".</p>
+      <div id="sites"></div>
+      <div id="no-sites" class="empty" hidden>No site rules yet. Everything goes to the default folder with the default flags.</div>
+    </section>
+
+    <section class="card">
+      <h2>Try a link</h2>
+      <input id="try" type="text" placeholder="Paste a link to see which rule it would use" spellcheck="false">
+      <div id="try-result" class="muted"></div>
+    </section>
+  </main>
+
+  <footer>
+    <span id="dirty" class="muted"></span>
+    <button id="revert" class="btn" type="button" disabled>Revert</button>
+    <button id="save" class="btn primary" type="button" disabled>Save</button>
+  </footer>
+
+  <script src="../config.js"></script>
+  <script src="flags.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

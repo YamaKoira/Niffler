@@ -11,7 +11,7 @@ if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
 Copy-Item -Path "extension" -Destination $Out -Recurse
 
 # 1. Which Niffler it talks to.
-$config = "const NATIVE_HOST = `"$HostName`";`r`n"
+$config = "const NATIVE_HOST = `"$HostName`";`r`nconst NATIVE_LABEL = `"Niffler (dev)`";`r`n"
 [IO.File]::WriteAllText((Join-Path $Out "config.js"), $config, (New-Object Text.UTF8Encoding $false))
 
 # 2. Its own identity in the manifest. Plain text replacement, so nothing else changes.

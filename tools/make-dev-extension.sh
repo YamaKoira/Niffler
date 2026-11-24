@@ -9,7 +9,7 @@ out="${1:?output folder}"; ext_id="${2:?extension id}"; host="${3:?host name}"
 rm -rf "$out"
 cp -r extension "$out"
 # 1. Which Niffler it talks to.
-printf 'const NATIVE_HOST = "%s";\n' "$host" > "$out/config.js"
+printf 'const NATIVE_HOST = "%s";\nconst NATIVE_LABEL = "Niffler (dev)";\n' "$host" > "$out/config.js"
 # 2. Its own identity in the manifest. Plain text replacement, so nothing else changes.
 m="$out/manifest.json"
 sed -i -e 's/"name": "Niffler"/"name": "Niffler (dev)"/' \

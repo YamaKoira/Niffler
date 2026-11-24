@@ -5,7 +5,7 @@ Right-click anything shiny and Niffler collects the whole gallery with
 a Firefox add-on plus a small Rust program (`niffler`) that Firefox starts through native messaging.
 Windows and Arch Linux. Firefox only for now.
 
-Version 0.1.0 is deliberately small.
+Version 0.2.0: the right-click download, a live count, and a settings page with general settings and per-site rules.
 
 ## What it does
 
@@ -23,21 +23,33 @@ Version 0.1.0 is deliberately small.
 - **Cancel** stops gallery-dl and everything it started. **Folder** shows the last saved file in its folder.
 - Downloads keep running if you close Firefox.
 
-Not in 0.1.0: Pixiv logins/ugoira, artist pages, per-site rules, filename templates, an options page, Chrome.
+Not yet: Pixiv logins/ugoira conversion, artist pages, Chrome.
 
 ## Settings
 
-`settings.toml` is created on first use. Open it from the popup's Status tab ("Open settings file").
+Open the settings page from the toolbar popup: *Status*, then *Settings...*. It edits `settings.toml` in place, so
+your own comments and spacing are kept, and a backup of the previous file goes to `data/settings.backup.toml`.
+You can still edit the file by hand ("Open settings file").
 
-| key | meaning |
+**General**
+
+| setting | meaning |
 | --- | --- |
-| `gallery_dl` | which gallery-dl to run (`bin\gallery-dl.exe` on Windows, `gallery-dl` from PATH on Linux) |
-| `default_dir` | where downloads go; gallery-dl adds its own sub-folders (site, artist, ...) below it |
-| `use_archive` | `true` = skip files that were downloaded before |
-| `extra_args` | extra gallery-dl options for every download, e.g. `--sleep 1` |
+| Download folder (`default_dir`) | where downloads go; gallery-dl adds its own sub-folders (site, artist, ...) below it |
+| Flags (`extra_args`) | gallery-dl options for every download. Toggles for the common ones (cookies from your browser, waiting between files or requests, ZIP/CBZ packing, metadata and tags); anything else goes in *Custom flags* and is kept as written |
+| Skip files downloaded before (`use_archive`) | gallery-dl remembers what it fetched, so running a gallery again only gets what is new |
+| No sub-folders (`flat_folders`) | every file goes directly into the folder (uses gallery-dl's `-D` instead of `-d`) |
+| File names (`filename`) | gallery-dl's file name format, e.g. `{id}_{num}.{extension}`; empty = gallery-dl's default |
+| gallery-dl program (`gallery_dl`) | `bin\gallery-dl.exe` on Windows, `gallery-dl` from PATH on Linux |
+
+**Sites.** Add rules that match a link by pattern (`*` = anything, `?` = one character, matched against the whole
+link, e.g. `*pixiv.net*`). The first matching rule wins. A rule can set its own folder, flags (added on top of the
+default flags, or on their own), file names, sub-folders and archive behaviour; everything it leaves alone follows the
+general setting. *Try a link* shows which rule a link would use, including your unsaved changes.
 
 Niffler runs gallery-dl with `--config-ignore` and reads **only its own** `gallery-dl.conf`, which sits next
-to `settings.toml`. Your own gallery-dl configuration is never touched. Site logins and tokens go in that file.
+to `settings.toml`. Your own gallery-dl configuration is never touched. Site logins and tokens go in that file, or use
+*Cookies from browser* for a quick login.
 
 Windows: `%APPDATA%\Niffler\`. Linux: `~/.config/niffler/`.
 
@@ -75,6 +87,9 @@ niffler version          release or dev build
 
 ## Tests
 
-`cargo test` runs the unit tests. Everything else (counting, archive, cancel, the Firefox message protocol,
-the Linux scripts) was exercised against a real gallery-dl on Linux. The Windows scripts and the add-on inside a
-real Firefox have not been run yet.
+- `cargo test` runs the unit tests (settings, rule matching, saving in place, the command line, error messages, the host).
+- `node tests/flags.test.js` tests the flag toggles and the pattern matcher the settings page uses.
+
+Beyond that, counting, the archive, cancel, site rules, the settings page (in jsdom, against the real core), the Firefox
+message protocol and the Linux scripts were exercised against a real gallery-dl on Linux. The Windows scripts, the folder
+dialog and the add-on inside a real Firefox have not been run yet.

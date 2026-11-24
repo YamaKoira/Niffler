@@ -1,7 +1,7 @@
 //! Host mode: the browser started us. We speak its stdin/stdout protocol and start
 //! each download as a separate background process, so it carries on by itself.
 
-use crate::settings::Settings;
+use crate::settings::{self, Settings};
 use crate::{jobs, paths, shell, tools};
 use serde_json::{json, Value};
 use std::io::{self, Read, Write};
@@ -64,6 +64,31 @@ fn handle(msg: &Value) -> Value {
         Some("open_settings") => match Settings::load() {
             Err(e) => json!({"ok": false, "error": format!("settings.toml: {e}")}),
             Ok(_) => desktop_result("open_settings", &paths::settings_path(), shell::open(&paths::settings_path())),
+        },
+        Some("get_settings") => match Settings::load() {
+            Ok(s) => json!({
+                "ok": true,
+                "settings": s,
+                "path": paths::settings_path().to_string_lossy(),
+                "downloads": paths::default_download_dir(),
+            }),
+            Err(e) => json!({"ok": false, "error": format!("settings.toml: {e}")}),
+        },
+        Some("save_settings") => {
+            let incoming = &msg["settings"];
+            // from_value would quietly fill in defaults for anything missing,
+            // and a half-empty message must never overwrite real settings.
+            if !incoming["general"].is_object() || !incoming["site"].is_array() {
+                return json!({"ok": false, "error": "incomplete settings, nothing saved"});
+            }
+            match serde_json::from_value::<Settings>(incoming.clone()) {
+                Err(e) => json!({"ok": false, "error": format!("bad settings: {e}")}),
+                Ok(new) => unit(settings::save(&new)),
+            }
+        }
+        Some("pick_folder") => match shell::pick_folder(&paths::expand_env(msg["start"].as_str().unwrap_or(""))) {
+            Ok(path) => json!({"ok": true, "path": path}),
+            Err(e) => json!({"ok": false, "error": e}),
         },
         Some("status") => json!({
             "ok": true,
@@ -189,6 +214,23 @@ mod tests {
         }
         let r = handle(&json!({"type": "download"}));
         assert_eq!(r["error"], "not an http(s) URL");
+    }
+
+    #[test]
+    fn save_settings_refuses_incomplete_or_wrong_settings_before_touching_any_file() {
+        for msg in [
+            json!({"type": "save_settings"}),
+            json!({"type": "save_settings", "settings": {}}),
+            json!({"type": "save_settings", "settings": {"general": {}}}),
+            json!({"type": "save_settings", "settings": {"site": []}}),
+        ] {
+            let r = handle(&msg);
+            assert_eq!(r["ok"], false);
+            assert_eq!(r["error"], "incomplete settings, nothing saved");
+        }
+        let r = handle(&json!({"type": "save_settings", "settings": {"general": {"use_archive": "yes"}, "site": []}}));
+        assert_eq!(r["ok"], false);
+        assert!(r["error"].as_str().unwrap().starts_with("bad settings"));
     }
 
     #[test]

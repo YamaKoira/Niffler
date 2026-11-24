@@ -1,1 +1,6 @@
-.history/
+/target/
+/target-dev/
+/dist/
+/dist-dev/
+/release-out/
+.history

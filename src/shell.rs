@@ -4,7 +4,7 @@
 
 use std::io;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -74,4 +74,57 @@ pub fn reveal(path: &Path) -> io::Result<()> {
     let mut cmd = Command::new("xdg-open");
     cmd.arg(path.parent().unwrap_or(path));
     launch(cmd)
+}
+
+/// Windows "choose a folder" dialog. Ok(None) means the user cancelled.
+/// The dialog is owned by an invisible top-most window so it comes to the front
+/// instead of hiding behind Firefox.
+#[cfg(windows)]
+pub fn pick_folder(start: &str) -> Result<Option<String>, String> {
+    use std::os::windows::process::CommandExt;
+    const SCRIPT: &str = r#"
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+Add-Type -AssemblyName System.Windows.Forms
+$owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true }
+$dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+$dialog.Description = 'Choose a folder'
+$dialog.ShowNewFolderButton = $true
+if ($env:NIFFLER_START -and (Test-Path -LiteralPath $env:NIFFLER_START)) { $dialog.SelectedPath = $env:NIFFLER_START }
+if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $dialog.SelectedPath }
+"#;
+    let out = Command::new("powershell.exe")
+        .args(["-NoProfile", "-STA", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", SCRIPT])
+        .env("NIFFLER_START", start)
+        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW (the dialog itself still shows)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|e| format!("could not open the folder dialog: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let path = text.trim().trim_start_matches('\u{feff}').trim();
+    Ok(if path.is_empty() { None } else { Some(path.to_string()) })
+}
+
+/// Linux: whichever of zenity (GTK) or kdialog (KDE) is installed.
+#[cfg(not(windows))]
+pub fn pick_folder(start: &str) -> Result<Option<String>, String> {
+    let start_dir = if Path::new(start).is_dir() { format!("{}/", start.trim_end_matches('/')) } else { String::new() };
+    let attempts: [(&str, Vec<String>); 2] = [
+        ("zenity", vec!["--file-selection".into(), "--directory".into(), "--title=Choose a folder".into(), format!("--filename={start_dir}")]),
+        ("kdialog", vec!["--getexistingdirectory".into(), if start_dir.is_empty() { ".".into() } else { start_dir.clone() }]),
+    ];
+    for (program, args) in attempts {
+        match Command::new(program).args(&args).stdin(Stdio::null()).stderr(Stdio::null()).output() {
+            Ok(out) if out.status.success() => {
+                let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                return Ok(if path.is_empty() { None } else { Some(path) });
+            }
+            // both programs exit with 1 when the dialog is cancelled
+            Ok(out) if out.status.code() == Some(1) => return Ok(None),
+            Ok(_) => return Err(format!("{program} could not open the folder dialog - type the path instead.")),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(format!("could not run {program}: {e}")),
+        }
+    }
+    Err("No folder dialog found. Install zenity (sudo pacman -S zenity) or type the path instead.".into())
 }

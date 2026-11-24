@@ -3,7 +3,7 @@
 //! touch it at once (one per running download), so every change goes through a lock file.
 
 use crate::paths;
-use crate::settings::{split_args, General, Settings};
+use crate::settings::{Resolved, Settings};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
@@ -155,7 +155,7 @@ pub fn start(url: &str) -> Result<Started, String> {
         return Err("not an http(s) URL".into());
     }
     let settings = Settings::load().map_err(|e| format!("settings.toml: {e}"))?;
-    Ok(Started { job: create(url, &settings.download_dir()) })
+    Ok(Started { job: create(url, &settings.resolve(url).dir) })
 }
 
 /// Kill = stop gallery-dl *and* everything it started.
@@ -280,7 +280,7 @@ pub fn explain_error(err_lines: &[String], code: Option<i32>) -> String {
 }
 
 /// The gallery-dl command line for one download. The URL comes last.
-pub fn build_args(g: &General, url: &str, dir: &str, conf: Option<&Path>, archive: Option<&Path>) -> Vec<String> {
+pub fn build_args(r: &Resolved, url: &str, dir: &str, conf: Option<&Path>, archive: Option<&Path>) -> Vec<String> {
     // Niffler's own settings are the only source of options: never read the person's own
     // gallery-dl.conf, or one lying in the download folder.
     let mut args: Vec<String> = vec!["--config-ignore".into()];
@@ -288,15 +288,20 @@ pub fn build_args(g: &General, url: &str, dir: &str, conf: Option<&Path>, archiv
         args.push("-c".into());
         args.push(conf.to_string_lossy().into_owned());
     }
-    if g.use_archive {
+    if r.archive {
         if let Some(archive) = archive {
             args.push("--download-archive".into());
             args.push(archive.to_string_lossy().into_owned());
         }
     }
-    args.push("-d".into());
+    // -d = "below this folder, gallery-dl makes its own sub-folders"; -D = "exactly this folder"
+    args.push(if r.flat { "-D" } else { "-d" }.into());
     args.push(dir.to_string());
-    args.extend(split_args(&g.extra_args));
+    if !r.filename.is_empty() {
+        args.push("-f".into());
+        args.push(r.filename.clone());
+    }
+    args.extend(r.args.iter().cloned());
     args.push(url.to_string());
     args
 }
@@ -346,8 +351,8 @@ pub fn run(id: u32, verbose: bool) -> Result<(), String> {
         return Ok(()); // cancelled before it started
     }
     let settings = Settings::load().map_err(|e| fail(id, format!("settings.toml: {e}")))?;
-    let g = &settings.general;
-    let tool = paths::resolve_tool(&g.gallery_dl);
+    let resolved = settings.resolve(&job.url);
+    let tool = paths::resolve_tool(&settings.general.gallery_dl);
     let data = paths::data_dir();
     let _ = fs::create_dir_all(&data);
     if let Err(e) = fs::create_dir_all(&job.dir) {
@@ -356,7 +361,7 @@ pub fn run(id: u32, verbose: bool) -> Result<(), String> {
 
     let conf = paths::gallery_conf_path();
     let archive = paths::archive_path();
-    let args = build_args(g, &job.url, &job.dir, conf.is_file().then_some(conf.as_path()), Some(archive.as_path()));
+    let args = build_args(&resolved, &job.url, &job.dir, conf.is_file().then_some(conf.as_path()), Some(archive.as_path()));
 
     let mut cmd = Command::new(&tool);
     cmd.current_dir(&data)
@@ -544,20 +549,31 @@ mod tests {
         assert_eq!(explain_error(&[], None), "gallery-dl stopped.");
     }
 
+    fn resolved(archive: bool, flat: bool, filename: &str, args: &[&str]) -> Resolved {
+        Resolved { dir: "/dl".into(), flat, archive, filename: filename.into(), args: args.iter().map(|a| a.to_string()).collect(), matched: None }
+    }
+
     #[test]
     fn the_command_line_is_built_from_niffler_settings_only() {
-        let mut g = General { extra_args: "--sleep 2".into(), ..General::default() };
         let conf = Path::new("/c/gallery-dl.conf");
         let archive = Path::new("/d/archive.sqlite3");
-        let args = build_args(&g, "https://x.test/post/1", "/dl", Some(conf), Some(archive));
+        let r = resolved(true, false, "", &["--sleep", "2"]);
+        let args = build_args(&r, "https://x.test/post/1", "/dl", Some(conf), Some(archive));
         assert_eq!(
             args,
             ["--config-ignore", "-c", "/c/gallery-dl.conf", "--download-archive", "/d/archive.sqlite3", "-d", "/dl", "--sleep", "2", "https://x.test/post/1"]
         );
-        g.use_archive = false;
-        let args = build_args(&g, "https://x.test/p", "/dl", None, Some(archive));
+        let r = resolved(false, false, "", &["--sleep", "2"]);
+        let args = build_args(&r, "https://x.test/p", "/dl", None, Some(archive));
         assert_eq!(args, ["--config-ignore", "-d", "/dl", "--sleep", "2", "https://x.test/p"]);
         assert_eq!(args.last().unwrap(), "https://x.test/p", "the URL is always last");
+    }
+
+    #[test]
+    fn flat_folders_and_file_names_change_the_command_line() {
+        let r = resolved(false, true, "{id}_{num}.{extension}", &[]);
+        let args = build_args(&r, "https://x.test/p", "/dl", None, None);
+        assert_eq!(args, ["--config-ignore", "-D", "/dl", "-f", "{id}_{num}.{extension}", "https://x.test/p"]);
     }
 
     #[test]
