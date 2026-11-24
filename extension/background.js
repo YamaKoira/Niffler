@@ -1,0 +1,118 @@
+// Niffler background script: one context-menu entry, and the toolbar icon that shows how it is going.
+"use strict";
+
+const ICONS = {
+  idle: "icons/idle.png",
+  active: "icons/active.png",
+  done: "icons/done.png",
+  error: "icons/error.png",
+};
+
+let timer = null;
+let flashError = null; // set when the core could not be reached or refused a link
+
+function host(msg) {
+  return browser.runtime.sendNativeMessage(NATIVE_HOST, msg);
+}
+
+function isHttp(u) {
+  return typeof u === "string" && /^https?:\/\//i.test(u);
+}
+
+// Right-clicking a link collects what the link points to. Otherwise Niffler takes the page you
+// are on, because galleries live on pages: right-clicking one image of a post means the post.
+// The image file itself is only the last resort.
+function pickUrl(info) {
+  return [info.linkUrl, info.pageUrl, info.srcUrl].find(isHttp) || null;
+}
+
+function setIcon(state, title, badge) {
+  browser.browserAction.setIcon({ path: { 96: ICONS[state] } });
+  browser.browserAction.setTitle({ title });
+  browser.browserAction.setBadgeText({ text: badge || "" });
+}
+
+// Looks at the job list and shows the right icon. Keeps checking while something is running.
+async function refresh() {
+  clearTimeout(timer);
+  timer = null;
+  let reply;
+  try {
+    reply = await host({ type: "jobs" });
+  } catch (e) {
+    setIcon("error", "Niffler: cannot reach the core. Run install-local.bat (or ./install.sh).");
+    return;
+  }
+  if (!reply || !reply.ok) {
+    setIcon("error", "Niffler: " + ((reply && reply.error) || "no answer from the core"));
+    return;
+  }
+
+  const jobs = reply.jobs || [];
+  const active = jobs.filter((j) => j.status === "queued" || j.status === "running");
+  if (active.length > 0) {
+    const one = active.length === 1 ? active[0] : null;
+    const title = one ? "Niffler: " + (one.progress || "starting...") : "Niffler: " + active.length + " downloads running";
+    setIcon("active", title, active.length > 1 ? String(active.length) : "");
+    timer = setTimeout(refresh, 1500);
+    return;
+  }
+
+  // Nothing running: show how the newest finished download went, for a short while.
+  const finished = jobs.filter((j) => j.finished).sort((a, b) => b.finished - a.finished)[0];
+  const age = finished ? reply.now - finished.finished : Infinity;
+  if (flashError) {
+    setIcon("error", "Niffler: " + flashError);
+  } else if (finished && finished.status === "done" && age < 8) {
+    setIcon("done", "Niffler: " + (finished.progress || "done"));
+  } else if (finished && finished.status === "error" && age < 30) {
+    setIcon("error", "Niffler: " + (finished.error || "the download failed"));
+  } else {
+    setIcon("idle", "Niffler");
+    return;
+  }
+  timer = setTimeout(refresh, 4000); // come back and let the icon settle to idle
+}
+
+async function onMenuClick(info) {
+  const url = pickUrl(info);
+  flashError = null;
+  if (!url) {
+    flashError = "there is no web address to download here.";
+    setIcon("error", "Niffler: " + flashError);
+    timer = setTimeout(() => { flashError = null; refresh(); }, 6000);
+    return;
+  }
+  setIcon("active", "Niffler: starting...");
+  try {
+    const reply = await host({ type: "download", url });
+    if (!reply || !reply.ok) {
+      flashError = (reply && reply.error) || "the core did not accept the download";
+      setIcon("error", "Niffler: " + flashError);
+      timer = setTimeout(() => { flashError = null; refresh(); }, 8000);
+      return;
+    }
+  } catch (e) {
+    flashError = "cannot reach the core. Run install-local.bat (or ./install.sh).";
+    setIcon("error", "Niffler: " + flashError);
+    timer = setTimeout(() => { flashError = null; refresh(); }, 8000);
+    return;
+  }
+  refresh();
+}
+
+browser.contextMenus.removeAll().then(() => {
+  browser.contextMenus.create({
+    id: "niffler",
+    title: "Niffler",
+    contexts: ["link", "image", "video", "audio", "page"],
+  });
+});
+browser.contextMenus.onClicked.addListener(onMenuClick);
+
+// The popup asks us to re-check right after it changed something (cancel, clear).
+browser.runtime.onMessage.addListener((msg) => {
+  if (msg && msg.type === "refresh") refresh();
+});
+
+refresh();

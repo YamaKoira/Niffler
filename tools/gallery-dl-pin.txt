@@ -1,0 +1,3 @@
+2026.11.23
+https://github.com/gdl-org/builds/releases/download/2026.11.23/gallery-dl_windows.exe
+af774766da8a5c4da34c6b094c74a38636995cadf8941d40e792d4f50d9d0ef5

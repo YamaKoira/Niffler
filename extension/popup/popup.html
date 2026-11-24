@@ -1,0 +1,27 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="tabs">
+    <button class="tab active" data-tab="downloads">Downloads</button>
+    <button class="tab" data-tab="status">Status</button>
+  </div>
+  <div id="msg" hidden></div>
+
+  <section id="tab-downloads">
+    <div id="list"></div>
+    <div class="actions"><button class="btn wide" id="clear" hidden>Clear finished</button></div>
+  </section>
+
+  <section id="tab-status" hidden>
+    <div class="panel" id="status"></div>
+    <div class="actions"><button class="btn wide" id="open-settings">Open settings file</button></div>
+  </section>
+
+  <script src="../config.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

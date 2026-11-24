@@ -1,0 +1,571 @@
+//! Download jobs: creating them, running gallery-dl, counting what it saves, killing it,
+//! remembering history. History lives in data\history.json. Several Niffler processes can
+//! touch it at once (one per running download), so every change goes through a lock file.
+
+use crate::paths;
+use crate::settings::{split_args, General, Settings};
+use serde::{Deserialize, Serialize};
+use std::fs::{self, OpenOptions};
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const MAX_HISTORY: usize = 200;
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(default)]
+pub struct Job {
+    pub id: u32,
+    pub url: String,
+    pub dir: String,
+    /// queued | running | done | error | cancelled
+    pub status: String,
+    /// What the popup shows: "30 so far..." while running, a summary when finished.
+    pub progress: String,
+    /// Files gallery-dl saved, and files it skipped because you already had them.
+    pub saved: u32,
+    pub skipped: u32,
+    /// The last file that was saved ("" if none yet).
+    pub last: String,
+    pub error: String,
+    /// A friendly remark on a finished download (nothing new, nothing found).
+    pub note: String,
+    pub pid: u32,
+    pub started: u64,
+    pub finished: u64,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+struct History {
+    next_id: u32,
+    jobs: Vec<Job>,
+}
+
+pub fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+// ---------- history file ----------
+
+fn history_path() -> PathBuf {
+    paths::data_dir().join("history.json")
+}
+
+fn read_history() -> History {
+    fs::read_to_string(history_path())
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+fn write_history(h: &History) {
+    let path = history_path();
+    let tmp = path.with_extension("json.tmp");
+    if let Ok(text) = serde_json::to_string_pretty(h) {
+        if fs::write(&tmp, text).is_ok() {
+            let _ = fs::rename(&tmp, &path);
+        }
+    }
+}
+
+/// Lock, read, change, write, unlock.
+fn with_history<R>(f: impl FnOnce(&mut History) -> R) -> R {
+    let dir = paths::data_dir();
+    let _ = fs::create_dir_all(&dir);
+    let lock = dir.join("history.lock");
+    let started = Instant::now();
+    loop {
+        if OpenOptions::new().write(true).create_new(true).open(&lock).is_ok() {
+            break;
+        }
+        let stale = fs::metadata(&lock)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .map_or(false, |age| age > Duration::from_secs(10));
+        if stale || started.elapsed() > Duration::from_secs(3) {
+            let _ = fs::remove_file(&lock); // left behind by a crash
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    let mut history = read_history();
+    let result = f(&mut history);
+    write_history(&history);
+    let _ = fs::remove_file(&lock);
+    result
+}
+
+pub fn list() -> Vec<Job> {
+    read_history().jobs
+}
+
+pub fn get(id: u32) -> Option<Job> {
+    read_history().jobs.into_iter().find(|j| j.id == id)
+}
+
+fn create(url: &str, dir: &str) -> Job {
+    with_history(|h| {
+        h.next_id = h.next_id.max(1);
+        let job = Job { id: h.next_id, url: url.into(), dir: dir.into(), status: "queued".into(), ..Job::default() };
+        h.next_id += 1;
+        h.jobs.push(job.clone());
+        if h.jobs.len() > MAX_HISTORY {
+            let extra = h.jobs.len() - MAX_HISTORY;
+            h.jobs.drain(0..extra);
+        }
+        job
+    })
+}
+
+fn update(id: u32, f: impl FnOnce(&mut Job)) {
+    with_history(|h| {
+        if let Some(job) = h.jobs.iter_mut().find(|j| j.id == id) {
+            f(job);
+        }
+    });
+}
+
+/// The "Clear downloads" button: forgets everything that is no longer active.
+pub fn clear_finished() -> usize {
+    with_history(|h| {
+        let before = h.jobs.len();
+        h.jobs.retain(|j| j.status == "queued" || j.status == "running");
+        before - h.jobs.len()
+    })
+}
+
+// ---------- starting, killing ----------
+
+pub struct Started {
+    pub job: Job,
+}
+
+pub fn is_http_url(u: &str) -> bool {
+    let l = u.trim().to_ascii_lowercase();
+    l.starts_with("http://") || l.starts_with("https://")
+}
+
+/// Records a queued job. The caller then runs it (CLI) or hands it to a background runner (Firefox).
+pub fn start(url: &str) -> Result<Started, String> {
+    let url = url.trim();
+    if !is_http_url(url) {
+        return Err("not an http(s) URL".into());
+    }
+    let settings = Settings::load().map_err(|e| format!("settings.toml: {e}"))?;
+    Ok(Started { job: create(url, &settings.download_dir()) })
+}
+
+/// Kill = stop gallery-dl *and* everything it started.
+pub fn cancel(id: u32) -> Result<(), String> {
+    let pid = with_history(|h| match h.jobs.iter_mut().find(|j| j.id == id) {
+        None => Err(format!("no job #{id}")),
+        Some(j) if j.status == "queued" || j.status == "running" => {
+            j.status = "cancelled".into();
+            j.finished = now();
+            Ok(j.pid)
+        }
+        Some(j) => Err(format!("job #{id} is already {}", j.status)),
+    })?;
+    if pid != 0 {
+        kill_tree(pid);
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn kill_tree(pid: u32) {
+    use std::os::windows::process::CommandExt;
+    let pid = pid.to_string();
+    let _ = Command::new("taskkill")
+        .args(["/PID", pid.as_str(), "/T", "/F"])
+        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+#[cfg(not(windows))]
+fn kill_tree(pid: u32) {
+    // gallery-dl is started as the leader of its own process group, so one signal to
+    // the group (a negative number) stops it and everything it started.
+    let group = Command::new("kill").args(["-s", "TERM", "--"]).arg(format!("-{pid}")).stderr(Stdio::null()).status();
+    if !group.map(|s| s.success()).unwrap_or(false) {
+        let _ = Command::new("kill").arg(pid.to_string()).stderr(Stdio::null()).status();
+    }
+}
+
+// ---------- reading what gallery-dl says ----------
+
+/// What one line of gallery-dl's output means.
+#[derive(Debug, PartialEq)]
+pub enum Line {
+    /// A file that was just saved (gallery-dl prints its path).
+    Saved(String),
+    /// A file that was already there or in the archive (gallery-dl prints "# path").
+    Skipped(String),
+    Other,
+}
+
+pub fn parse_line(line: &str) -> Line {
+    let l = line.trim();
+    if l.is_empty() {
+        return Line::Other;
+    }
+    match l.strip_prefix("# ") {
+        Some(rest) => Line::Skipped(rest.trim().to_string()),
+        None => Line::Saved(l.to_string()),
+    }
+}
+
+fn files(n: u32) -> String {
+    if n == 1 { "1 file".into() } else { format!("{n} files") }
+}
+
+/// While running: "30 so far...", plus how many were skipped.
+pub fn running_text(saved: u32, skipped: u32) -> String {
+    if skipped > 0 {
+        format!("{saved} so far... ({skipped} skipped)")
+    } else {
+        format!("{saved} so far...")
+    }
+}
+
+/// When finished: what was saved, and what was skipped.
+pub fn summary_text(saved: u32, skipped: u32) -> String {
+    match (saved, skipped) {
+        (0, 0) => "No files".into(),
+        (0, s) => format!("Nothing new ({} skipped)", files(s)),
+        (n, 0) => format!("{} saved", files(n)),
+        (n, s) => format!("{} saved, {s} skipped", files(n)),
+    }
+}
+
+/// A friendly remark for a download that finished without saving anything.
+pub fn nothing_saved_note(saved: u32, skipped: u32) -> String {
+    match (saved, skipped) {
+        (0, 0) => "gallery-dl finished but found no files at this address.".into(),
+        (0, _) => "Everything here was already downloaded. Turn off use_archive in settings.toml to download it again.".into(),
+        _ => String::new(),
+    }
+}
+
+/// Turns gallery-dl's error lines into something a person can act on.
+pub fn explain_error(err_lines: &[String], code: Option<i32>) -> String {
+    let all = err_lines.join("\n");
+    let has = |s: &str| all.contains(s);
+    if has("Unsupported URL") || has("No suitable extractor") {
+        return "gallery-dl does not support this link. Try the address of the gallery or post itself.".into();
+    }
+    if has("AuthenticationError") || has("AuthorizationError") || has("HttpError: '401") || has("HttpError: '403") {
+        return "The site refused access. It may need a login: add it to the gallery-dl.conf next to settings.toml.".into();
+    }
+    if has("HttpError: '404") {
+        return "The page was not found (404).".into();
+    }
+    if has("HttpError: '429") {
+        return "The site is rate-limiting you (429). Wait a while, or add \"--sleep 2\" to extra_args in settings.toml.".into();
+    }
+    if has("NotFoundError") {
+        return "gallery-dl could not find anything at this address.".into();
+    }
+    let last_error = err_lines.iter().rev().find(|l| l.contains("[error]")).or(err_lines.last());
+    match (last_error, code) {
+        (Some(l), _) => l.clone(),
+        (None, Some(c)) => format!("gallery-dl stopped with exit code {c}."),
+        (None, None) => "gallery-dl stopped.".into(),
+    }
+}
+
+/// The gallery-dl command line for one download. The URL comes last.
+pub fn build_args(g: &General, url: &str, dir: &str, conf: Option<&Path>, archive: Option<&Path>) -> Vec<String> {
+    // Niffler's own settings are the only source of options: never read the person's own
+    // gallery-dl.conf, or one lying in the download folder.
+    let mut args: Vec<String> = vec!["--config-ignore".into()];
+    if let Some(conf) = conf {
+        args.push("-c".into());
+        args.push(conf.to_string_lossy().into_owned());
+    }
+    if g.use_archive {
+        if let Some(archive) = archive {
+            args.push("--download-archive".into());
+            args.push(archive.to_string_lossy().into_owned());
+        }
+    }
+    args.push("-d".into());
+    args.push(dir.to_string());
+    args.extend(split_args(&g.extra_args));
+    args.push(url.to_string());
+    args
+}
+
+// ---------- running ----------
+
+fn fail(id: u32, msg: String) -> String {
+    update(id, |j| {
+        j.status = "error".into();
+        j.error = msg.clone();
+        j.finished = now();
+    });
+    msg
+}
+
+fn read_lines(reader: impl std::io::Read, mut on_line: impl FnMut(&str)) {
+    let mut reader = BufReader::new(reader);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => on_line(String::from_utf8_lossy(&buf).trim()),
+        }
+    }
+}
+
+const HINT_NOT_FOUND: &str = if cfg!(windows) {
+    "Run install-local.bat again, or set the right path in settings.toml."
+} else {
+    "Install it with: sudo pacman -S gallery-dl (or set the right path in settings.toml)."
+};
+
+struct Attempt {
+    success: bool,
+    code: Option<i32>,
+    err_lines: Vec<String>,
+    saved: u32,
+    skipped: u32,
+    last: String,
+}
+
+/// Runs one queued job to the end. `verbose` prints the count to the terminal.
+pub fn run(id: u32, verbose: bool) -> Result<(), String> {
+    let job = get(id).ok_or_else(|| format!("no job #{id}"))?;
+    if job.status != "queued" {
+        return Ok(()); // cancelled before it started
+    }
+    let settings = Settings::load().map_err(|e| fail(id, format!("settings.toml: {e}")))?;
+    let g = &settings.general;
+    let tool = paths::resolve_tool(&g.gallery_dl);
+    let data = paths::data_dir();
+    let _ = fs::create_dir_all(&data);
+    if let Err(e) = fs::create_dir_all(&job.dir) {
+        return Err(fail(id, format!("cannot create the folder {}: {e}", job.dir)));
+    }
+
+    let conf = paths::gallery_conf_path();
+    let archive = paths::archive_path();
+    let args = build_args(g, &job.url, &job.dir, conf.is_file().then_some(conf.as_path()), Some(archive.as_path()));
+
+    let mut cmd = Command::new(&tool);
+    cmd.current_dir(&data)
+        .env("PYTHONIOENCODING", "utf-8")
+        // Python holds back what it prints when it is not writing to a terminal. gallery-dl
+        // flushes each line itself, but this makes sure the live count can never freeze.
+        .env("PYTHONUNBUFFERED", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .args(&args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0); // its own group, so Cancel can stop everything it started
+    }
+
+    let Attempt { success, code, err_lines, saved, skipped, last } = execute(id, cmd, &tool, verbose)?;
+
+    let error = {
+        let base = explain_error(&err_lines, code);
+        if saved > 0 { format!("{base} ({} saved before it stopped.)", files(saved)) } else { base }
+    };
+    update(id, |j| {
+        j.saved = saved;
+        j.skipped = skipped;
+        if !last.is_empty() {
+            j.last = last;
+        }
+        if success {
+            j.status = "done".into();
+            j.progress = summary_text(saved, skipped);
+            j.note = nothing_saved_note(saved, skipped);
+        } else if j.status != "cancelled" {
+            j.status = "error".into();
+            j.error = error;
+        }
+        if j.status == "cancelled" {
+            j.progress = format!("{} saved before cancelling", files(saved));
+        }
+        j.pid = 0;
+        j.finished = now();
+    });
+    Ok(())
+}
+
+/// Runs one gallery-dl process to the end, counting files as it prints them.
+fn execute(id: u32, mut cmd: Command, tool: &Path, verbose: bool) -> Result<Attempt, String> {
+    let mut child = cmd.spawn().map_err(|e| {
+        fail(id, format!("could not start {}: {e}. {HINT_NOT_FOUND}", tool.display()))
+    })?;
+    let pid = child.id();
+
+    let mut cancelled_early = false;
+    update(id, |j| {
+        if j.status == "cancelled" {
+            cancelled_early = true;
+        } else {
+            j.status = "running".into();
+            j.pid = pid;
+            j.started = now();
+            j.progress = "Looking for files...".into();
+        }
+    });
+    if cancelled_early {
+        kill_tree(pid);
+    }
+
+    // stderr on its own thread so neither pipe can fill up and stall gallery-dl.
+    let stderr = child.stderr.take().expect("stderr is piped");
+    let err_thread = thread::spawn(move || {
+        let mut lines: Vec<String> = Vec::new();
+        read_lines(stderr, |l| {
+            if !l.is_empty() {
+                lines.push(l.to_string());
+                if lines.len() > 20 {
+                    lines.remove(0);
+                }
+            }
+        });
+        lines
+    });
+
+    let stdout = child.stdout.take().expect("stdout is piped");
+    let (mut saved, mut skipped) = (0u32, 0u32);
+    let mut last = String::new();
+    let mut last_write = Instant::now() - Duration::from_secs(5);
+    read_lines(stdout, |line| {
+        match parse_line(line) {
+            Line::Saved(path) => {
+                saved += 1;
+                last = path;
+            }
+            Line::Skipped(_) => skipped += 1,
+            Line::Other => return,
+        }
+        let text = running_text(saved, skipped);
+        if verbose {
+            print!("\r{text:<60}");
+            let _ = std::io::stdout().flush();
+        }
+        // at most one history write a second, but the very first file shows up at once
+        if saved + skipped == 1 || last_write.elapsed() >= Duration::from_secs(1) {
+            last_write = Instant::now();
+            let (s, k, l) = (saved, skipped, last.clone());
+            update(id, |j| {
+                j.saved = s;
+                j.skipped = k;
+                j.last = l;
+                j.progress = text;
+            });
+        }
+    });
+    if verbose {
+        println!();
+    }
+
+    let status = child.wait().ok();
+    let err_lines = err_thread.join().unwrap_or_default();
+    Ok(Attempt {
+        success: status.map_or(false, |s| s.success()),
+        code: status.and_then(|s| s.code()),
+        err_lines,
+        saved,
+        skipped,
+        last,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_and_skipped_lines_are_told_apart() {
+        assert_eq!(parse_line("/dl/pixiv/123/p0.png"), Line::Saved("/dl/pixiv/123/p0.png".into()));
+        assert_eq!(parse_line("# /dl/pixiv/123/p0.png"), Line::Skipped("/dl/pixiv/123/p0.png".into()));
+        assert_eq!(parse_line(r"C:\dl\x y\a.jpg  "), Line::Saved(r"C:\dl\x y\a.jpg".into()));
+        assert_eq!(parse_line(""), Line::Other);
+        assert_eq!(parse_line("   "), Line::Other);
+    }
+
+    #[test]
+    fn the_running_text_counts_up() {
+        assert_eq!(running_text(0, 0), "0 so far...");
+        assert_eq!(running_text(30, 0), "30 so far...");
+        assert_eq!(running_text(30, 4), "30 so far... (4 skipped)");
+    }
+
+    #[test]
+    fn the_summary_says_what_happened() {
+        assert_eq!(summary_text(1, 0), "1 file saved");
+        assert_eq!(summary_text(41, 0), "41 files saved");
+        assert_eq!(summary_text(12, 3), "12 files saved, 3 skipped");
+        assert_eq!(summary_text(0, 1), "Nothing new (1 file skipped)");
+        assert_eq!(summary_text(0, 8), "Nothing new (8 files skipped)");
+        assert_eq!(summary_text(0, 0), "No files");
+    }
+
+    #[test]
+    fn only_an_empty_run_gets_a_note() {
+        assert!(nothing_saved_note(0, 0).contains("no files"));
+        assert!(nothing_saved_note(0, 5).contains("already downloaded"));
+        assert_eq!(nothing_saved_note(3, 0), "");
+        assert_eq!(nothing_saved_note(3, 2), "");
+    }
+
+    #[test]
+    fn errors_are_explained() {
+        let l = |s: &str| vec![s.to_string()];
+        assert!(explain_error(&l("[gallery-dl][error] Unsupported URL 'https://x.test/foo'"), Some(64)).contains("does not support"));
+        assert!(explain_error(&l("[generic][error] HttpError: '404 File not found' for 'http://x/y'"), Some(4)).contains("404"));
+        assert!(explain_error(&l("[pixiv][error] HttpError: '403 Forbidden' for 'x'"), Some(4)).contains("refused access"));
+        assert!(explain_error(&l("[x][error] HttpError: '429 Too Many Requests' for 'x'"), Some(4)).contains("rate-limiting"));
+        assert!(explain_error(&l("[x][error] AuthenticationError: bad"), Some(16)).contains("login"));
+        // anything else: gallery-dl's own last error line, or the exit code
+        let lines = vec!["[x][warning] odd".to_string(), "[x][error] Something new".to_string(), "[x][info] tail".to_string()];
+        assert_eq!(explain_error(&lines, Some(1)), "[x][error] Something new");
+        assert_eq!(explain_error(&[], Some(8)), "gallery-dl stopped with exit code 8.");
+        assert_eq!(explain_error(&[], None), "gallery-dl stopped.");
+    }
+
+    #[test]
+    fn the_command_line_is_built_from_niffler_settings_only() {
+        let mut g = General { extra_args: "--sleep 2".into(), ..General::default() };
+        let conf = Path::new("/c/gallery-dl.conf");
+        let archive = Path::new("/d/archive.sqlite3");
+        let args = build_args(&g, "https://x.test/post/1", "/dl", Some(conf), Some(archive));
+        assert_eq!(
+            args,
+            ["--config-ignore", "-c", "/c/gallery-dl.conf", "--download-archive", "/d/archive.sqlite3", "-d", "/dl", "--sleep", "2", "https://x.test/post/1"]
+        );
+        g.use_archive = false;
+        let args = build_args(&g, "https://x.test/p", "/dl", None, Some(archive));
+        assert_eq!(args, ["--config-ignore", "-d", "/dl", "--sleep", "2", "https://x.test/p"]);
+        assert_eq!(args.last().unwrap(), "https://x.test/p", "the URL is always last");
+    }
+
+    #[test]
+    fn only_http_urls_start_downloads() {
+        assert!(is_http_url("https://x.test/a"));
+        assert!(is_http_url("  HTTP://x.test/a"));
+        for bad in ["", "blob:https://x.test/abc", "file:///etc/passwd", "javascript:alert(1)", "ftp://x/y"] {
+            assert!(!is_http_url(bad), "{bad}");
+        }
+    }
+}

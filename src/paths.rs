@@ -1,0 +1,202 @@
+//! Where Niffler keeps things. Rule: everything lives next to niffler.exe,
+//! except settings.toml and gallery-dl.conf (%APPDATA%\Niffler) and the downloads themselves.
+
+use std::env;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+pub fn exe_dir() -> PathBuf {
+    env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// History, logs, the download archive.
+pub fn data_dir() -> PathBuf {
+    exe_dir().join("data")
+}
+
+/// The list of files gallery-dl has already downloaded, so a second run of a gallery only
+/// fetches what is new.
+pub fn archive_path() -> PathBuf {
+    data_dir().join("archive.sqlite3")
+}
+
+/// Portable mode: a file named portable.txt next to niffler.exe means "keep
+/// settings.toml here too", instead of in %APPDATA%\Niffler. The development copy
+/// uses this so it never touches the settings of an installed Niffler.
+pub fn portable_settings_in(dir: &Path) -> Option<PathBuf> {
+    if dir.join("portable.txt").exists() {
+        Some(dir.join("settings.toml"))
+    } else {
+        None
+    }
+}
+
+/// How the gallery-dl setting is written by default. The Windows value is pinned by a test.
+pub const GALLERY_DL_WINDOWS: &str = r"bin\gallery-dl.exe";
+/// On Linux gallery-dl comes from the package manager, so it is looked up on PATH.
+pub const GALLERY_DL_LINUX: &str = "gallery-dl";
+pub const GALLERY_DL_SETTING: &str = if cfg!(windows) { GALLERY_DL_WINDOWS } else { GALLERY_DL_LINUX };
+
+/// The folder settings.toml lives in (the portable folder, or the per-user config folder).
+pub fn settings_folder() -> PathBuf {
+    settings_path().parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."))
+}
+
+pub fn settings_path() -> PathBuf {
+    if let Some(local) = portable_settings_in(&exe_dir()) {
+        return local;
+    }
+    settings_dir().join("settings.toml")
+}
+
+/// Niffler's own gallery-dl configuration. It is the only gallery-dl config that is read:
+/// Niffler never touches your own gallery-dl.conf. Logins and tokens for sites go here later.
+pub fn gallery_conf_path() -> PathBuf {
+    settings_folder().join("gallery-dl.conf")
+}
+
+#[cfg(windows)]
+fn settings_dir() -> PathBuf {
+    let base = env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+        .unwrap_or_else(|| PathBuf::from("."));
+    base.join("Niffler")
+}
+
+#[cfg(not(windows))]
+fn settings_dir() -> PathBuf {
+    linux_config_dir(env::var_os("XDG_CONFIG_HOME"), env::var_os("HOME"))
+}
+
+/// ~/.config/niffler, or $XDG_CONFIG_HOME/niffler when that is set.
+#[allow(dead_code)]
+fn linux_config_dir(xdg: Option<std::ffi::OsString>, home: Option<std::ffi::OsString>) -> PathBuf {
+    let base = xdg
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home.map(|h| PathBuf::from(h).join(".config")))
+        .unwrap_or_else(|| PathBuf::from("."));
+    base.join("niffler")
+}
+
+/// How the default download folder is *written* in settings: a variable, so no
+/// user name ends up in the file. Niffler expands it when it is used.
+pub fn default_download_setting() -> String {
+    if cfg!(windows) { r"%USERPROFILE%\Downloads".into() } else { "%HOME%/Downloads".into() }
+}
+
+/// Expands %NAME% the way Windows does, on any OS. Names that don't exist are
+/// left exactly as written.
+pub fn expand_env(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        match after.find('%') {
+            Some(end) if end > 0 => {
+                let name = &after[..end];
+                match env::var(name) {
+                    Ok(value) => out.push_str(&value),
+                    Err(_) => {
+                        out.push('%');
+                        out.push_str(name);
+                        out.push('%');
+                    }
+                }
+                rest = &after[end + 1..];
+            }
+            _ => {
+                out.push('%');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+pub fn default_download_dir() -> String {
+    let home = env::var_os("USERPROFILE")
+        .or_else(|| env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    home.join("Downloads").to_string_lossy().into_owned()
+}
+
+/// "bin\gallery-dl.exe" is relative to the Niffler folder, a bare name like
+/// "gallery-dl" is looked up on PATH, and an absolute path is used as is.
+pub fn resolve_tool(p: &str) -> PathBuf {
+    let path = Path::new(p);
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else if p.contains('\\') || p.contains('/') {
+        exe_dir().join(path)
+    } else {
+        path.to_path_buf()
+    }
+}
+
+/// The log is a plain file because stdout belongs to Firefox in host mode.
+pub fn log(msg: &str) {
+    let dir = data_dir();
+    let _ = fs::create_dir_all(&dir);
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(dir.join("niffler.log")) {
+        let _ = writeln!(f, "{msg}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn portable_flag_moves_settings_next_to_the_exe() {
+        let dir = env::temp_dir().join(format!("niffler-portable-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        assert_eq!(portable_settings_in(&dir), None, "no flag file: normal location");
+        fs::write(dir.join("portable.txt"), "x").unwrap();
+        assert_eq!(portable_settings_in(&dir), Some(dir.join("settings.toml")));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn variables_expand_and_unknown_ones_stay() {
+        env::set_var("NIFFLER_TEST_DIR", "C:\\Users\\someone");
+        assert_eq!(expand_env(r"%NIFFLER_TEST_DIR%\Downloads"), r"C:\Users\someone\Downloads");
+        assert_eq!(expand_env(r"D:\x\%NIFFLER_TEST_DIR%\y"), r"D:\x\C:\Users\someone\y");
+        assert_eq!(expand_env(r"%NO_SUCH_VARIABLE_XYZ%\a"), r"%NO_SUCH_VARIABLE_XYZ%\a");
+        assert_eq!(expand_env("100% sure"), "100% sure");
+        assert_eq!(expand_env("%%"), "%%");
+        assert_eq!(expand_env("plain"), "plain");
+        assert_eq!(expand_env(""), "");
+    }
+
+    #[test]
+    fn tools_are_found_the_way_the_settings_say() {
+        assert_eq!(resolve_tool("gallery-dl"), Path::new("gallery-dl"), "bare name: looked up on PATH");
+        assert_eq!(resolve_tool("bin/gallery-dl"), exe_dir().join("bin/gallery-dl"), "relative: next to niffler");
+        assert!(resolve_tool("bin/gallery-dl").is_absolute());
+    }
+
+    #[test]
+    fn linux_settings_live_in_the_xdg_config_folder() {
+        use std::ffi::OsString;
+        let os = |s: &str| Some(OsString::from(s));
+        assert_eq!(linux_config_dir(None, os("/home/u")), PathBuf::from("/home/u/.config/niffler"));
+        assert_eq!(linux_config_dir(os("/x/cfg"), os("/home/u")), PathBuf::from("/x/cfg/niffler"));
+        assert_eq!(linux_config_dir(os(""), os("/home/u")), PathBuf::from("/home/u/.config/niffler"), "empty XDG is ignored");
+    }
+
+    #[test]
+    fn the_windows_defaults_are_pinned() {
+        assert_eq!(GALLERY_DL_WINDOWS, r"bin\gallery-dl.exe");
+        assert_eq!(GALLERY_DL_LINUX, "gallery-dl");
+    }
+}
