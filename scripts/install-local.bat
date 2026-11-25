@@ -6,13 +6,14 @@ rem =====================================================================
 rem  Niffler installer for Windows, LOCAL version. A plain script: read it first.
 rem
 rem  niffler.exe is NOT downloaded: it is taken from the folder this script is in.
-rem  If gallery-dl.exe is in that folder too, it is used instead of being downloaded.
+rem  If gallery-dl.exe or ffmpeg.exe is in that folder too, it is used instead of being downloaded.
 rem
 rem  What it does, in order:
 rem    1. Copies niffler.exe from this folder into  %LOCALAPPDATA%\Niffler
-rem    2. Puts gallery-dl.exe into  %LOCALAPPDATA%\Niffler\bin  (copied from this folder, or
-rem       downloaded from the gallery-dl project's build repository, checked against a fixed
-rem       SHA-256 checksum, if missing)
+rem    2. Puts gallery-dl.exe and ffmpeg.exe into  %LOCALAPPDATA%\Niffler\bin  (copied from this
+rem       folder, or downloaded if missing: gallery-dl from the gallery-dl project's build
+rem       repository, checked against a fixed SHA-256 checksum; ffmpeg, which is only needed to
+rem       turn Pixiv ugoira into video or GIF, as the latest build, without a checksum)
 rem    3. Tells Firefox where niffler.exe is: one registry key under
 rem       HKEY_CURRENT_USER plus a small .json file next to the exe.
 rem  No admin rights needed. Nothing else on your PC is changed.
@@ -26,6 +27,7 @@ set "HOST_NAME=io.niffler.host"
 set "GDL_VERSION=2026.11.23"
 set "GDL_URL=https://github.com/gdl-org/builds/releases/download/2026.11.23/gallery-dl_windows.exe"
 set "GDL_SHA256=af774766da8a5c4da34c6b094c74a38636995cadf8941d40e792d4f50d9d0ef5"
+set "FFMPEG_URL=https://github.com/yt-dlp/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-win64-gpl.zip"
 set "NF_DIR=%LOCALAPPDATA%\Niffler"
 
 cd /d "%~dp0"
@@ -37,6 +39,7 @@ echo   -------------------------
 echo   Install folder : "%NF_DIR%"
 echo   niffler.exe    : copied from "%HERE%"
 echo   gallery-dl     : %GDL_VERSION%, checked against a fixed checksum
+echo   ffmpeg         : latest build, for Pixiv ugoira only
 echo   Firefox link   : registry key HKCU\Software\Mozilla\NativeMessagingHosts\%HOST_NAME%
 echo.
 echo   Press any key to install, or close this window to cancel.
@@ -63,7 +66,7 @@ move /y "%NF_DIR%\niffler.exe.new" "%NF_DIR%\niffler.exe" >nul
 if errorlevel 1 goto :running
 
 rem ---- 2. gallery-dl.exe: copied from this folder if present, else downloaded and verified ----
-echo [2/3] Installing gallery-dl ...
+echo [2/3] Installing gallery-dl and ffmpeg ...
 if not exist "%HERE%gallery-dl.exe" goto :gdl_notlocal
 copy /y "%HERE%gallery-dl.exe" "%NF_DIR%\bin\gallery-dl.exe" >nul
 if errorlevel 1 (echo       gallery-dl.exe : COPY FAILED, is it running or blocked by antivirus?) else (echo       gallery-dl.exe : copied from this folder)
@@ -85,6 +88,30 @@ if not exist "%NF_DIR%\bin\gallery-dl.exe" goto :fail
 "%NF_DIR%\bin\gallery-dl.exe" --version >nul 2>nul
 if errorlevel 1 goto :gdlfail
 echo       OK       gallery-dl.exe
+
+rem ---- ffmpeg.exe: only needed for Pixiv ugoira, so a failure here is a warning, not an error ----
+if exist "%HERE%ffmpeg.exe" copy /y "%HERE%ffmpeg.exe" "%NF_DIR%\bin\ffmpeg.exe" >nul
+if exist "%NF_DIR%\bin\ffmpeg.exe" goto :ffmpeg_ok
+where curl.exe >nul 2>nul || goto :ffmpeg_skip
+echo       Downloading ffmpeg, about 100 to 150 MB. This can take a few minutes ...
+curl.exe -L -f --retry 2 --progress-bar -o "%NF_DIR%\bin\_ffmpeg.zip" "%FFMPEG_URL%"
+if errorlevel 1 goto :ffmpeg_skip
+echo       Unpacking ...
+rmdir /s /q "%NF_DIR%\bin\_ffmpeg" 2>nul
+powershell -NoProfile -Command "Expand-Archive -LiteralPath (Join-Path $env:NF_DIR 'bin\_ffmpeg.zip') -DestinationPath (Join-Path $env:NF_DIR 'bin\_ffmpeg') -Force"
+for /r "%NF_DIR%\bin\_ffmpeg" %%F in (ffmpeg.exe) do if exist "%%F" copy /y "%%F" "%NF_DIR%\bin\ffmpeg.exe" >nul
+rmdir /s /q "%NF_DIR%\bin\_ffmpeg" 2>nul
+del "%NF_DIR%\bin\_ffmpeg.zip" 2>nul
+if not exist "%NF_DIR%\bin\ffmpeg.exe" goto :ffmpeg_skip
+:ffmpeg_ok
+echo       OK       ffmpeg.exe
+goto :ffmpeg_done
+:ffmpeg_skip
+echo       WARNING  ffmpeg.exe could not be installed. Everything works except turning
+echo                Pixiv ugoira into video or GIF. Put ffmpeg.exe in the same folder as this
+echo                script and run the installer again to add it.
+del "%NF_DIR%\bin\_ffmpeg.zip" 2>nul
+:ffmpeg_done
 
 rem ---- 3. tell Firefox about it ----
 echo [3/3] Registering with Firefox ...

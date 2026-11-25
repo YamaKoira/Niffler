@@ -68,3 +68,5 @@ footer .muted { margin-right: auto; }
 .inline-fields label { display: flex; align-items: center; gap: 5px; }
 .inline-fields select { width: auto; padding: 1px 3px; }
 .inline-fields input[type=number] { width: 62px; padding: 2px 5px; }
+
+.bad-text { color: #ffb4b4; }

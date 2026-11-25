@@ -20,6 +20,12 @@ pub struct General {
     pub flat_folders: bool,
     /// Remember what was downloaded, so the next run of the same gallery only fetches what is new.
     pub use_archive: bool,
+    /// What a plain "Download" does with a Pixiv ugoira (animation): "video", "gif" or "zip" (keep the frames).
+    pub ugoira: String,
+    /// Which video format "video" means: "mp4" or "webm".
+    pub ugoira_video: String,
+    /// The folder with ffmpeg, needed for ugoira. Relative = next to Niffler; empty = look on PATH.
+    pub ffmpeg_dir: String,
 }
 
 impl Default for General {
@@ -31,6 +37,9 @@ impl Default for General {
             filename: String::new(),
             flat_folders: false,
             use_archive: true,
+            ugoira: "video".into(),
+            ugoira_video: "mp4".into(),
+            ffmpeg_dir: paths::FFMPEG_DIR_SETTING.into(),
         }
     }
 }
@@ -50,6 +59,8 @@ pub struct Site {
     /// None = follow the general setting; Some(true/false) = this site decides.
     pub flat_folders: Option<bool>,
     pub use_archive: Option<bool>,
+    /// Empty = follow the general setting; otherwise "video", "gif" or "zip".
+    pub ugoira: String,
 }
 
 impl Default for Site {
@@ -62,6 +73,7 @@ impl Default for Site {
             filename: String::new(),
             flat_folders: None,
             use_archive: None,
+            ugoira: String::new(),
         }
     }
 }
@@ -82,6 +94,23 @@ pub struct Resolved {
     pub filename: String,
     pub args: Vec<String>,
     pub matched: Option<String>,
+    /// "video", "gif" or "zip": what a plain Download does with ugoira.
+    pub ugoira: String,
+    /// "mp4" or "webm": what "video" means.
+    pub ugoira_video: String,
+}
+
+impl Resolved {
+    /// The value for gallery-dl's `--ugoira`. `choice` is what was picked in the menu
+    /// ("video", "gif", or "" = the default for this link).
+    pub fn ugoira_format(&self, choice: &str) -> String {
+        let pick = if choice.is_empty() { self.ugoira.as_str() } else { choice };
+        match pick {
+            "gif" => "gif".into(),
+            "zip" => "zip".into(),
+            _ => self.ugoira_video.clone(),
+        }
+    }
 }
 
 impl Settings {
@@ -125,6 +154,8 @@ impl Settings {
                     filename: filename.trim().to_string(),
                     args,
                     matched: Some(pattern.clone()),
+                    ugoira: if site.ugoira.is_empty() { g.ugoira.clone() } else { site.ugoira.clone() },
+                    ugoira_video: g.ugoira_video.clone(),
                 }
             }
             None => Resolved {
@@ -134,6 +165,8 @@ impl Settings {
                 filename: g.filename.trim().to_string(),
                 args: split_args(&g.extra_args),
                 matched: None,
+                ugoira: g.ugoira.clone(),
+                ugoira_video: g.ugoira_video.clone(),
             },
         }
     }
@@ -230,8 +263,20 @@ fn check(settings: &Settings) -> Result<(), String> {
             return Err(format!("The {name} can't contain line breaks."));
         }
     }
+    if !["video", "gif", "zip"].contains(&g.ugoira.as_str()) {
+        return Err("Ugoira must be video, gif or zip.".into());
+    }
+    if !["mp4", "webm"].contains(&g.ugoira_video.as_str()) {
+        return Err("The ugoira video format must be mp4 or webm.".into());
+    }
+    if bad(&g.ffmpeg_dir) {
+        return Err("The ffmpeg folder can't contain line breaks.".into());
+    }
     for (i, site) in settings.site.iter().enumerate() {
         let n = i + 1;
+        if !["", "video", "gif", "zip"].contains(&site.ugoira.as_str()) {
+            return Err(format!("Site #{n}: ugoira must be video, gif or zip."));
+        }
         if site.patterns.is_empty() || site.patterns.iter().any(|p| p.trim().is_empty()) {
             return Err(format!("Site #{n} needs at least one pattern (and no empty ones)."));
         }
@@ -298,6 +343,15 @@ pub fn apply(current: &str, new: &Settings) -> Result<String, String> {
     if general.contains_key("use_archive") || g.use_archive != d.use_archive {
         set_bool(general, "use_archive", g.use_archive);
     }
+    if general.contains_key("ugoira") || g.ugoira != d.ugoira {
+        set_str(general, "ugoira", &g.ugoira);
+    }
+    if general.contains_key("ugoira_video") || g.ugoira_video != d.ugoira_video {
+        set_str(general, "ugoira_video", &g.ugoira_video);
+    }
+    if general.contains_key("ffmpeg_dir") || g.ffmpeg_dir != d.ffmpeg_dir {
+        set_str(general, "ffmpeg_dir", &g.ffmpeg_dir);
+    }
 
     if new.site.is_empty() {
         doc.remove("site");
@@ -331,6 +385,7 @@ pub fn apply(current: &str, new: &Settings) -> Result<String, String> {
             set_or_remove(t, "dir", &site.dir);
             set_or_remove(t, "args", &site.args);
             set_or_remove(t, "filename", &site.filename);
+            set_or_remove(t, "ugoira", &site.ugoira);
             for (key, choice) in [("flat_folders", site.flat_folders), ("use_archive", site.use_archive)] {
                 match choice {
                     None => {
@@ -392,6 +447,9 @@ extra_args = ""             # extra gallery-dl options for every download, e.g. 
 # filename = ""             # gallery-dl file name format, e.g. "{{id}}_{{num}}.{{extension}}" (empty = gallery-dl's default)
 # flat_folders = false      # true = no sub-folders: everything goes directly into the download folder
 use_archive = true          # true = remember what was downloaded, so re-running a gallery only fetches what is new
+# ugoira = "video"          # what a plain Download does with a Pixiv ugoira (animation): "video", "gif" or "zip" (keep the frames)
+# ugoira_video = "mp4"      # which video format "video" means: "mp4" or "webm"
+# ffmpeg_dir = '{ffmpeg_dir}'   # where ffmpeg is, for ugoira: relative to the Niffler folder; empty = look on PATH
 
 # Site rules: the first rule whose pattern matches the link wins. Patterns match the whole
 # link, * = anything, ? = one character. Example:
@@ -401,6 +459,7 @@ use_archive = true          # true = remember what was downloaded, so re-running
 # args = "--sleep 2"
 "#,
         gallery_dl = paths::GALLERY_DL_SETTING,
+        ffmpeg_dir = paths::FFMPEG_DIR_SETTING,
         downloads = paths::default_download_setting(),
         example_dir = if cfg!(windows) { r"%USERPROFILE%\Pictures\Pixiv" } else { "%HOME%/Pictures/Pixiv" },
         vars_note = if cfg!(windows) {
@@ -516,6 +575,46 @@ mod tests {
         assert_eq!(r.args, ["--no-mtime"]);
         assert_eq!(r.filename, "{filename}.{extension}");
         assert_eq!(r.dir, expand_dir(&s.general.default_dir), "no folder in the rule: the default one");
+    }
+
+    #[test]
+    fn ugoira_follows_the_menu_choice_then_the_site_then_the_general_setting() {
+        let mut s = Settings::default();
+        let plain = s.resolve("https://x.test/a");
+        assert_eq!(plain.ugoira_format(""), "mp4", "default: video, and video means mp4");
+        assert_eq!(plain.ugoira_format("video"), "mp4");
+        assert_eq!(plain.ugoira_format("gif"), "gif", "the menu can pick GIF");
+        s.general.ugoira_video = "webm".into();
+        assert_eq!(s.resolve("https://x.test/a").ugoira_format("video"), "webm");
+        s.general.ugoira = "zip".into();
+        assert_eq!(s.resolve("https://x.test/a").ugoira_format(""), "zip");
+        assert_eq!(s.resolve("https://x.test/a").ugoira_format("gif"), "gif", "a menu choice beats the default");
+        let mut rule = site(&["*pixiv.net*"]);
+        rule.ugoira = "gif".into();
+        s.site = vec![rule];
+        assert_eq!(s.resolve("https://www.pixiv.net/en/artworks/1").ugoira_format(""), "gif", "the site rule beats the general default");
+        assert_eq!(s.resolve("https://other.test/").ugoira_format(""), "zip");
+    }
+
+    #[test]
+    fn ugoira_settings_are_saved_and_validated() {
+        let mut s: Settings = toml::from_str(HAND_WRITTEN).unwrap();
+        let untouched = apply(HAND_WRITTEN, &s).unwrap();
+        assert!(!untouched.contains("ugoira") && !untouched.contains("ffmpeg_dir"), "defaults are not written");
+        s.general.ugoira = "gif".into();
+        s.general.ugoira_video = "webm".into();
+        s.site[0].ugoira = "zip".into();
+        let out = apply(HAND_WRITTEN, &s).unwrap();
+        assert_eq!(toml::from_str::<Settings>(&out).unwrap(), s);
+        assert!(check(&s).is_ok());
+        s.general.ugoira = "avi".into();
+        assert!(check(&s).unwrap_err().contains("video, gif or zip"));
+        s.general.ugoira = "gif".into();
+        s.general.ugoira_video = "mov".into();
+        assert!(check(&s).unwrap_err().contains("mp4 or webm"));
+        s.general.ugoira_video = "mp4".into();
+        s.site[0].ugoira = "x".into();
+        assert!(check(&s).unwrap_err().contains("Site #1"));
     }
 
     #[test]

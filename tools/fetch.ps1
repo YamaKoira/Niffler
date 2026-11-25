@@ -1,5 +1,5 @@
-# Downloads the pinned gallery-dl.exe into dist\bin (next to niffler.exe), if missing,
-# and checks its SHA-256. The version and hash live in tools\gallery-dl-pin.txt; the same
+# Downloads the pinned gallery-dl.exe and ffmpeg.exe into dist\bin (next to niffler.exe), if missing.
+# gallery-dl is checked against a SHA-256 checksum. The version and hash live in tools\gallery-dl-pin.txt; the same
 # two values are written into scripts\install-local.bat (make-release.bat checks they match).
 param([string]$Bin = "dist\bin")
 $ErrorActionPreference = "Stop"
@@ -21,5 +21,19 @@ if (-not (Test-Path $gdl)) {
         throw "gallery-dl.exe does not match the pinned checksum (got $got). Not installed."
     }
     Move-Item -Force $part $gdl
+}
+# ffmpeg is only needed to turn Pixiv ugoira (animations) into video or GIF. It is the same
+# build Reynard uses; unlike gallery-dl it is the latest one, so there is no fixed checksum.
+$ffmpeg = Join-Path $Bin "ffmpeg.exe"
+if (-not (Test-Path $ffmpeg)) {
+    Write-Host "Downloading ffmpeg (100-150 MB, this takes a minute) ..."
+    $zip = Join-Path $Bin "_ffmpeg.zip"
+    $tmp = Join-Path $Bin "_ffmpeg"
+    Invoke-WebRequest -UseBasicParsing "https://github.com/yt-dlp/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-win64-gpl.zip" -OutFile $zip
+    if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
+    Expand-Archive -Path $zip -DestinationPath $tmp -Force
+    $f = Get-ChildItem -Path $tmp -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
+    Copy-Item $f.FullName $ffmpeg
+    Remove-Item -Recurse -Force $tmp, $zip
 }
 Write-Host "Tools ready in $Bin"

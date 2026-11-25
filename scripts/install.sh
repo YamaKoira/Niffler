@@ -66,6 +66,11 @@ if have gallery-dl; then
 else
     echo "      gallery-dl is not installed yet: install it before downloading."
 fi
+if have ffmpeg; then
+    echo "      ffmpeg found (used to turn Pixiv ugoira into video or GIF)"
+else
+    echo "      ffmpeg is not installed. It is only needed for Pixiv ugoira: sudo pacman -S ffmpeg"
+fi
 
 # ---- 3. tell Firefox about it ----
 echo "[3/3] Registering with Firefox ..."

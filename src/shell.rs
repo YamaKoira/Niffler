@@ -128,3 +128,30 @@ pub fn pick_folder(start: &str) -> Result<Option<String>, String> {
     }
     Err("No folder dialog found. Install zenity (sudo pacman -S zenity) or type the path instead.".into())
 }
+
+/// Starts `niffler <args>` as a separate background process that outlives the caller
+/// (a download, or the Pixiv login helper).
+pub fn spawn_detached(args: &[String]) -> io::Result<()> {
+    let mut cmd = Command::new(std::env::current_exe()?);
+    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+        // Try to leave Firefox's job object so it survives the browser closing.
+        // If Windows refuses, start without breaking away.
+        cmd.creation_flags(DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB);
+        if cmd.spawn().is_ok() {
+            return Ok(());
+        }
+        cmd.creation_flags(DETACHED_PROCESS);
+    }
+    #[cfg(unix)]
+    {
+        // Own process group: signals aimed at Firefox's group don't reach it.
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    cmd.spawn().map(|_| ())
+}

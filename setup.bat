@@ -22,14 +22,12 @@ if not exist dist-dev mkdir dist-dev
 copy /y target-dev\release\niffler.exe dist-dev\niffler.exe >nul
 if errorlevel 1 goto :locked
 
-rem ---- gallery-dl: borrow the installed copy if there is one, else download ----
+rem ---- gallery-dl and ffmpeg: borrow the installed copies if there are any, download what is still missing ----
 mkdir dist-dev\bin 2>nul
-if not exist "dist-dev\bin\gallery-dl.exe" if exist "%LOCALAPPDATA%\Niffler\bin\gallery-dl.exe" copy /y "%LOCALAPPDATA%\Niffler\bin\gallery-dl.exe" "dist-dev\bin\" >nul
-if exist dist-dev\bin\gallery-dl.exe goto :tools_ready
-echo == Fetching gallery-dl ==
+for %%T in (gallery-dl.exe ffmpeg.exe) do if not exist "dist-dev\bin\%%T" if exist "%LOCALAPPDATA%\Niffler\bin\%%T" copy /y "%LOCALAPPDATA%\Niffler\bin\%%T" "dist-dev\bin\" >nul
+echo == Fetching gallery-dl and ffmpeg, if missing ==
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\fetch.ps1 -Bin dist-dev\bin
 if errorlevel 1 goto :fail
-:tools_ready
 
 rem ---- the dev copy keeps its own settings.toml next to the exe ----
 if not exist dist-dev\portable.txt echo Niffler dev copy: settings.toml is kept in this folder.> dist-dev\portable.txt

@@ -20,6 +20,8 @@ pub struct Job {
     pub id: u32,
     pub url: String,
     pub dir: String,
+    /// What was picked in the menu for Pixiv ugoira: "video", "gif", or "" = the default for this link.
+    pub ugoira: String,
     /// queued | running | done | error | cancelled
     pub status: String,
     /// What the popup shows: "30 so far..." while running, a summary when finished.
@@ -106,10 +108,10 @@ pub fn get(id: u32) -> Option<Job> {
     read_history().jobs.into_iter().find(|j| j.id == id)
 }
 
-fn create(url: &str, dir: &str) -> Job {
+fn create(url: &str, dir: &str, ugoira: &str) -> Job {
     with_history(|h| {
         h.next_id = h.next_id.max(1);
-        let job = Job { id: h.next_id, url: url.into(), dir: dir.into(), status: "queued".into(), ..Job::default() };
+        let job = Job { id: h.next_id, url: url.into(), dir: dir.into(), ugoira: ugoira.into(), status: "queued".into(), ..Job::default() };
         h.next_id += 1;
         h.jobs.push(job.clone());
         if h.jobs.len() > MAX_HISTORY {
@@ -149,13 +151,16 @@ pub fn is_http_url(u: &str) -> bool {
 }
 
 /// Records a queued job. The caller then runs it (CLI) or hands it to a background runner (Firefox).
-pub fn start(url: &str) -> Result<Started, String> {
+pub fn start(url: &str, ugoira: &str) -> Result<Started, String> {
     let url = url.trim();
     if !is_http_url(url) {
         return Err("not an http(s) URL".into());
     }
+    if !["", "video", "gif"].contains(&ugoira) {
+        return Err("ugoira must be video or gif".into());
+    }
     let settings = Settings::load().map_err(|e| format!("settings.toml: {e}"))?;
-    Ok(Started { job: create(url, &settings.resolve(url).dir) })
+    Ok(Started { job: create(url, &settings.resolve(url).dir, ugoira) })
 }
 
 /// Kill = stop gallery-dl *and* everything it started.
@@ -280,7 +285,7 @@ pub fn explain_error(err_lines: &[String], code: Option<i32>) -> String {
 }
 
 /// The gallery-dl command line for one download. The URL comes last.
-pub fn build_args(r: &Resolved, url: &str, dir: &str, conf: Option<&Path>, archive: Option<&Path>) -> Vec<String> {
+pub fn build_args(r: &Resolved, url: &str, dir: &str, ugoira: &str, conf: Option<&Path>, archive: Option<&Path>) -> Vec<String> {
     // Niffler's own settings are the only source of options: never read the person's own
     // gallery-dl.conf, or one lying in the download folder.
     let mut args: Vec<String> = vec!["--config-ignore".into()];
@@ -301,9 +306,24 @@ pub fn build_args(r: &Resolved, url: &str, dir: &str, conf: Option<&Path>, archi
         args.push("-f".into());
         args.push(r.filename.clone());
     }
+    // Pixiv ugoira: download the original frames and let ffmpeg make a video or GIF. A
+    // --ugoira you wrote yourself in the flags wins, otherwise the animation would be converted twice.
+    if !r.args.iter().any(|a| a == "--ugoira" || a.starts_with("--ugoira=")) {
+        args.push("--ugoira".into());
+        args.push(r.ugoira_format(ugoira));
+    }
     args.extend(r.args.iter().cloned());
     args.push(url.to_string());
     args
+}
+
+/// PATH for gallery-dl, with the ffmpeg folder in front. gallery-dl looks for plain "ffmpeg".
+pub fn path_with(dir: &Path, current: Option<std::ffi::OsString>) -> std::ffi::OsString {
+    let mut parts = vec![dir.to_path_buf()];
+    if let Some(cur) = current {
+        parts.extend(std::env::split_paths(&cur));
+    }
+    std::env::join_paths(parts).unwrap_or_default()
 }
 
 // ---------- running ----------
@@ -361,7 +381,7 @@ pub fn run(id: u32, verbose: bool) -> Result<(), String> {
 
     let conf = paths::gallery_conf_path();
     let archive = paths::archive_path();
-    let args = build_args(&resolved, &job.url, &job.dir, conf.is_file().then_some(conf.as_path()), Some(archive.as_path()));
+    let args = build_args(&resolved, &job.url, &job.dir, &job.ugoira, conf.is_file().then_some(conf.as_path()), Some(archive.as_path()));
 
     let mut cmd = Command::new(&tool);
     cmd.current_dir(&data)
@@ -373,6 +393,11 @@ pub fn run(id: u32, verbose: bool) -> Result<(), String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .args(&args);
+    if !settings.general.ffmpeg_dir.trim().is_empty() {
+        // ffmpeg is needed for ugoira only; gallery-dl finds it on PATH
+        let dir = paths::resolve_dir(&paths::expand_env(settings.general.ffmpeg_dir.trim()));
+        cmd.env("PATH", path_with(&dir, std::env::var_os("PATH")));
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -550,7 +575,16 @@ mod tests {
     }
 
     fn resolved(archive: bool, flat: bool, filename: &str, args: &[&str]) -> Resolved {
-        Resolved { dir: "/dl".into(), flat, archive, filename: filename.into(), args: args.iter().map(|a| a.to_string()).collect(), matched: None }
+        Resolved {
+            dir: "/dl".into(),
+            flat,
+            archive,
+            filename: filename.into(),
+            args: args.iter().map(|a| a.to_string()).collect(),
+            matched: None,
+            ugoira: "video".into(),
+            ugoira_video: "mp4".into(),
+        }
     }
 
     #[test]
@@ -558,22 +592,53 @@ mod tests {
         let conf = Path::new("/c/gallery-dl.conf");
         let archive = Path::new("/d/archive.sqlite3");
         let r = resolved(true, false, "", &["--sleep", "2"]);
-        let args = build_args(&r, "https://x.test/post/1", "/dl", Some(conf), Some(archive));
+        let args = build_args(&r, "https://x.test/post/1", "/dl", "", Some(conf), Some(archive));
         assert_eq!(
             args,
-            ["--config-ignore", "-c", "/c/gallery-dl.conf", "--download-archive", "/d/archive.sqlite3", "-d", "/dl", "--sleep", "2", "https://x.test/post/1"]
+            ["--config-ignore", "-c", "/c/gallery-dl.conf", "--download-archive", "/d/archive.sqlite3", "-d", "/dl", "--ugoira", "mp4", "--sleep", "2", "https://x.test/post/1"]
         );
         let r = resolved(false, false, "", &["--sleep", "2"]);
-        let args = build_args(&r, "https://x.test/p", "/dl", None, Some(archive));
-        assert_eq!(args, ["--config-ignore", "-d", "/dl", "--sleep", "2", "https://x.test/p"]);
+        let args = build_args(&r, "https://x.test/p", "/dl", "", None, Some(archive));
+        assert_eq!(args, ["--config-ignore", "-d", "/dl", "--ugoira", "mp4", "--sleep", "2", "https://x.test/p"]);
         assert_eq!(args.last().unwrap(), "https://x.test/p", "the URL is always last");
     }
 
     #[test]
     fn flat_folders_and_file_names_change_the_command_line() {
         let r = resolved(false, true, "{id}_{num}.{extension}", &[]);
-        let args = build_args(&r, "https://x.test/p", "/dl", None, None);
-        assert_eq!(args, ["--config-ignore", "-D", "/dl", "-f", "{id}_{num}.{extension}", "https://x.test/p"]);
+        let args = build_args(&r, "https://x.test/p", "/dl", "", None, None);
+        assert_eq!(args, ["--config-ignore", "-D", "/dl", "-f", "{id}_{num}.{extension}", "--ugoira", "mp4", "https://x.test/p"]);
+    }
+
+    #[test]
+    fn the_menu_choice_decides_the_ugoira_format() {
+        let r = resolved(false, false, "", &[]);
+        let fmt = |choice: &str| {
+            let args = build_args(&r, "https://x.test/p", "/dl", choice, None, None);
+            let i = args.iter().position(|a| a == "--ugoira").expect("always asks for an ugoira format");
+            args[i + 1].clone()
+        };
+        assert_eq!(fmt(""), "mp4");
+        assert_eq!(fmt("video"), "mp4");
+        assert_eq!(fmt("gif"), "gif");
+    }
+
+    #[test]
+    fn your_own_ugoira_flag_is_not_doubled() {
+        for own in [vec!["--ugoira", "webm"], vec!["--ugoira=gif"]] {
+            let r = resolved(false, false, "", &own);
+            let args = build_args(&r, "https://x.test/p", "/dl", "gif", None, None);
+            assert_eq!(args.iter().filter(|a| a.starts_with("--ugoira")).count(), 1, "{args:?}");
+        }
+    }
+
+    #[test]
+    fn ffmpeg_goes_first_on_the_path() {
+        let joined = path_with(Path::new("/opt/ffmpeg"), Some("/usr/bin:/bin".into()));
+        let parts: Vec<_> = std::env::split_paths(&joined).collect();
+        assert_eq!(parts[0], Path::new("/opt/ffmpeg"));
+        assert_eq!(parts.len(), 3);
+        assert_eq!(std::env::split_paths(&path_with(Path::new("/opt/ffmpeg"), None)).count(), 1);
     }
 
     #[test]

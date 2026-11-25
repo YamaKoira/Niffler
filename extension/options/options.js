@@ -168,6 +168,11 @@ function siteComponent(site) {
   const archive = choiceSelect("archive-choice", "Whether this site skips files it already downloaded", "Follow the general setting", "Skip files downloaded before", "Download everything again");
   archive.value = toChoice(site.use_archive);
 
+  const ugoira = el("select", { class: "ugoira-choice", title: "What a plain Download does with a Pixiv ugoira on this site" },
+    el("option", { value: "" }, "Follow the general setting"), el("option", { value: "video" }, "Make a video"),
+    el("option", { value: "gif" }, "Make a GIF"), el("option", { value: "zip" }, "Keep the frames (ZIP)"));
+  ugoira.value = site.ugoira || "";
+
   const title = el("span", { class: "title" });
   const up = el("button", { class: "btn small up", type: "button", title: "Move up (earlier rules win)", onclick: () => move(comp, -1) }, "\u2191");
   const down = el("button", { class: "btn small down", type: "button", title: "Move down", onclick: () => move(comp, 1) }, "\u2193");
@@ -183,6 +188,7 @@ function siteComponent(site) {
     el("label", { class: "field" }, el("span", { class: "label" }, "Sub-folders"), flat),
     el("label", { class: "field" }, el("span", { class: "label" }, "Archive"), archive),
     el("label", { class: "field" }, el("span", { class: "label" }, "File names"), filename),
+    el("label", { class: "field" }, el("span", { class: "label" }, "Ugoira"), ugoira),
     editor.root
   );
 
@@ -194,6 +200,7 @@ function siteComponent(site) {
     flat,
     archive,
     filename,
+    ugoira,
     editor,
     label(index, count) {
       const all = parsePatterns(patterns.value);
@@ -210,6 +217,7 @@ function siteComponent(site) {
       filename: filename.value.trim(),
       flat_folders: fromChoice(flat.value),
       use_archive: fromChoice(archive.value),
+      ugoira: ugoira.value,
     }),
   };
   patterns.addEventListener("input", renderSites);
@@ -241,7 +249,7 @@ function remove(comp) {
 }
 
 $("#add-site").addEventListener("click", () => {
-  const comp = siteComponent({ patterns: [], dir: "", args: "", inherit_args: true, filename: "", flat_folders: null, use_archive: null });
+  const comp = siteComponent({ patterns: [], dir: "", args: "", inherit_args: true, filename: "", flat_folders: null, use_archive: null, ugoira: "" });
   sites.push(comp);
   renderSites();
   updateDirty();
@@ -260,6 +268,9 @@ function collect() {
       filename: $("#filename").value.trim(),
       flat_folders: $("#flat-folders").checked,
       use_archive: $("#use-archive").checked,
+      ugoira: $("#ugoira").value,
+      ugoira_video: $("#ugoira-video").value,
+      ffmpeg_dir: $("#ffmpeg-dir").value.trim(),
     },
     site: sites.map((s) => s.get()),
   };
@@ -306,6 +317,9 @@ function fill(settings) {
   $("#filename").value = g.filename || "";
   $("#flat-folders").checked = !!g.flat_folders;
   $("#use-archive").checked = g.use_archive !== false;
+  $("#ugoira").value = g.ugoira || "video";
+  $("#ugoira-video").value = g.ugoira_video || "mp4";
+  $("#ffmpeg-dir").value = g.ffmpeg_dir || "";
   defaults = flagsEditor(g.extra_args || "");
   $("#default-flags").replaceChildren(defaults.root);
   sites = (settings.site || []).map(siteComponent);
@@ -365,15 +379,82 @@ function renderTry() {
   const flat = site && typeof site.flat_folders === "boolean" ? site.flat_folders : g.flat_folders;
   const archive = site && typeof site.use_archive === "boolean" ? site.use_archive : g.use_archive;
   const names = (site && site.filename) || g.filename;
+  const ugoiraChoice = (site && site.ugoira) || g.ugoira;
+  const ugoiraText = ugoiraChoice === "video" ? `a video (${g.ugoira_video})` : ugoiraChoice === "gif" ? "a GIF" : "kept as a ZIP of frames";
   const flags = site ? (site.inherit_args ? [g.extra_args, site.args] : [site.args]).filter(Boolean).join(" ") : g.extra_args;
   out.replaceChildren(
     el("div", {}, el("b", {}, site ? `Rule ${rule + 1}` : "No rule matches"), site ? ` (pattern ${pattern})` : ": the defaults are used"),
     el("div", {}, "Folder: ", el("code", {}, folder), flat ? " (no sub-folders)" : " (gallery-dl adds sub-folders)"),
     el("div", {}, "Flags: ", el("code", {}, flags || "(none)")),
     el("div", {}, "File names: ", el("code", {}, names || "(gallery-dl's default)")),
+    el("div", {}, "Pixiv ugoira: ", ugoiraText),
     el("div", {}, archive ? "Files downloaded before are skipped." : "Everything is downloaded again, even files you already have.")
   );
 }
+
+// ------------------------------------------------------------------- logins
+
+function loginMessage(text, bad = false) {
+  const box = $("#pixiv-msg");
+  box.textContent = text;
+  box.className = bad ? "muted bad-text" : "muted";
+}
+
+async function refreshLogin() {
+  try {
+    const reply = await send({ type: "login_status" });
+    const yes = !!(reply && reply.ok && reply.pixiv);
+    $("#pixiv-status").textContent = yes ? "Logged in" : "Not logged in";
+    $("#pixiv-login").textContent = yes ? "Log in again" : "Log in to Pixiv";
+    $("#pixiv-logout").hidden = !yes;
+  } catch (err) {
+    $("#pixiv-status").textContent = "Can't reach Niffler";
+  }
+}
+
+$("#pixiv-login").addEventListener("click", async () => {
+  loginMessage("Opening Pixiv in a new tab. Log in there and Niffler does the rest.");
+  const reply = await browser.runtime.sendMessage({ type: "pixiv_login_start" }).catch((e) => ({ ok: false, error: e.message }));
+  if (!reply || !reply.ok) loginMessage((reply && reply.error) || "Could not start the login.", true);
+});
+
+$("#pixiv-logout").addEventListener("click", async () => {
+  if (!confirm("Remove the Pixiv login from Niffler?")) return;
+  const reply = await send({ type: "clear_token", site: "pixiv" }).catch((e) => ({ ok: false, error: e.message }));
+  loginMessage(reply.ok ? "Logged out." : reply.error, !reply.ok);
+  refreshLogin();
+});
+
+// the add-on's background script reports how the login ended
+browser.runtime.onMessage.addListener((msg) => {
+  if (!msg || msg.type !== "pixiv_login_result") return;
+  loginMessage(msg.ok ? "Logged in to Pixiv." : msg.error, !msg.ok);
+  refreshLogin();
+});
+
+$("#pixiv-code-go").addEventListener("click", async () => {
+  const code = PixivLogin.extractCode($("#pixiv-code").value);
+  if (!code) return loginMessage("That doesn't contain a login code.", true);
+  const reply = await send({ type: "pixiv_login_code", code }).catch((e) => ({ ok: false, error: e.message }));
+  if (!reply.ok) return loginMessage(reply.error, true);
+  $("#pixiv-code").value = "";
+  loginMessage("Code sent, finishing the login...");
+  for (let i = 0; i < 60; i++) {
+    const s = await send({ type: "pixiv_login_state" }).catch(() => null);
+    if (s && s.state === "done") return (loginMessage("Logged in to Pixiv."), refreshLogin());
+    if (s && (s.state === "error" || s.state === "cancelled")) return loginMessage(s.error || "The login was cancelled.", true);
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  loginMessage("Pixiv took too long to answer. Try again.", true);
+});
+
+$("#pixiv-token-go").addEventListener("click", async () => {
+  const token = $("#pixiv-token").value.trim();
+  const reply = await send({ type: "save_token", site: "pixiv", token }).catch((e) => ({ ok: false, error: e.message }));
+  if (reply.ok) $("#pixiv-token").value = "";
+  loginMessage(reply.ok ? "Token saved." : reply.error, !reply.ok);
+  refreshLogin();
+});
 
 // -------------------------------------------------------------------- wiring
 
@@ -381,3 +462,4 @@ $("#browse-default").addEventListener("click", () => browseInto($("#default-dir"
 $("#save").addEventListener("click", save);
 $("#revert").addEventListener("click", load);
 load();
+refreshLogin();

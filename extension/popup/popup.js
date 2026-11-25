@@ -110,6 +110,8 @@ async function loadStatus() {
   }
   row("Core", s.version + (s.build === "dev" ? " (dev build)" : ""));
   row("gallery-dl", s.gallery_dl || "not found", s.gallery_dl ? "" : "bad");
+  row("ffmpeg", s.ffmpeg || "not found (only needed for Pixiv ugoira)", s.ffmpeg ? "" : "muted");
+  row("Pixiv login", s.pixiv_login ? "logged in" : "not logged in", s.pixiv_login ? "" : "muted");
   row("Settings", s.settings_path, "path");
 }
 

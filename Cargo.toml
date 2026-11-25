@@ -1,11 +1,11 @@
 [package]
 name = "niffler"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
 toml = "0.8"
 toml_edit = "0.22"
 

@@ -41,6 +41,16 @@ pub const GALLERY_DL_WINDOWS: &str = r"bin\gallery-dl.exe";
 pub const GALLERY_DL_LINUX: &str = "gallery-dl";
 pub const GALLERY_DL_SETTING: &str = if cfg!(windows) { GALLERY_DL_WINDOWS } else { GALLERY_DL_LINUX };
 
+/// Where ffmpeg lives (it turns Pixiv ugoira into video or GIF). On Windows the installer puts it
+/// next to gallery-dl; on Linux it comes from the package manager, so an empty value means "on PATH".
+pub const FFMPEG_DIR_SETTING: &str = if cfg!(windows) { "bin" } else { "" };
+
+/// A folder setting: absolute as is, otherwise relative to the Niffler folder.
+pub fn resolve_dir(p: &str) -> PathBuf {
+    let path = Path::new(p);
+    if path.is_absolute() { path.to_path_buf() } else { exe_dir().join(path) }
+}
+
 /// The folder settings.toml lives in (the portable folder, or the per-user config folder).
 pub fn settings_folder() -> PathBuf {
     settings_path().parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."))
@@ -192,6 +202,12 @@ mod tests {
         assert_eq!(linux_config_dir(None, os("/home/u")), PathBuf::from("/home/u/.config/niffler"));
         assert_eq!(linux_config_dir(os("/x/cfg"), os("/home/u")), PathBuf::from("/x/cfg/niffler"));
         assert_eq!(linux_config_dir(os(""), os("/home/u")), PathBuf::from("/home/u/.config/niffler"), "empty XDG is ignored");
+    }
+
+    #[test]
+    fn folders_are_absolute_or_relative_to_the_niffler_folder() {
+        assert_eq!(resolve_dir("/opt/ffmpeg"), PathBuf::from("/opt/ffmpeg"));
+        assert_eq!(resolve_dir("bin"), exe_dir().join("bin"));
     }
 
     #[test]

@@ -35,10 +35,49 @@
         <span class="label">File names</span>
         <input id="filename" type="text" spellcheck="false" placeholder="Empty = gallery-dl's own default, for example {id}_{num}.{extension}" title="gallery-dl's file name format. {id}, {num}, {title}, {filename} and {extension} are common; the available names differ by site.">
       </label>
+      <div class="field">
+        <span class="label">Pixiv ugoira</span>
+        <span class="inline-fields">
+          <select id="ugoira" title="What a plain Download does with a Pixiv ugoira (an animation). The right-click menu can pick video or GIF for one download.">
+            <option value="video">Make a video</option>
+            <option value="gif">Make a GIF</option>
+            <option value="zip">Keep the frames (ZIP)</option>
+          </select>
+          <select id="ugoira-video" title="Which video format 'video' means. MP4 plays almost everywhere; WebM is smaller.">
+            <option value="mp4">MP4</option>
+            <option value="webm">WebM</option>
+          </select>
+        </span>
+      </div>
       <details>
         <summary>Advanced</summary>
+        <label class="field"><span class="label">ffmpeg folder</span><input id="ffmpeg-dir" type="text" spellcheck="false" title="ffmpeg turns ugoira into video or GIF. Relative = next to Niffler; empty = look on PATH."></label>
         <label class="field"><span class="label">gallery-dl program</span><input id="gallery-dl" type="text" spellcheck="false"></label>
         <p class="muted">Relative paths are relative to the Niffler folder; a bare name like <code>gallery-dl</code> is looked up on PATH.</p>
+      </details>
+    </section>
+
+    <section class="card" id="logins">
+      <h2>Logins</h2>
+      <div class="field">
+        <span class="label">Pixiv</span>
+        <span class="inline-fields">
+          <span id="pixiv-status" class="muted">...</span>
+          <button id="pixiv-login" class="btn primary" type="button">Log in to Pixiv</button>
+          <button id="pixiv-logout" class="btn" type="button" hidden>Log out</button>
+        </span>
+      </div>
+      <div id="pixiv-msg" class="muted"></div>
+      <p class="muted">Pixiv needs a login before gallery-dl can download from it. Niffler opens Pixiv's own login page in a new tab, and when you are done it finishes the login by itself. Your Pixiv password never goes through Niffler: only a token is kept, in Niffler's own <code>gallery-dl.conf</code>.</p>
+      <details>
+        <summary>Trouble logging in?</summary>
+        <label class="field"><span class="label">Login code</span>
+          <span class="with-button"><input id="pixiv-code" type="text" spellcheck="false" placeholder="Paste the code, or the whole callback?state=...&code=... address"><button id="pixiv-code-go" class="btn" type="button">Use code</button></span>
+        </label>
+        <p class="muted">Start the login first. If the tab doesn't finish by itself, open the browser's developer tools (F12), Network tab, log in, and copy the <code>code</code> from the last <code>callback?state=...</code> request. It only lasts 30 seconds.</p>
+        <label class="field"><span class="label">Refresh token</span>
+          <span class="with-button"><input id="pixiv-token" type="text" spellcheck="false" autocomplete="off" placeholder="Already have one (for example from gallery-dl oauth:pixiv)? Paste it here"><button id="pixiv-token-go" class="btn" type="button">Save token</button></span>
+        </label>
       </details>
     </section>
 
@@ -67,6 +106,7 @@
 
   <script src="../config.js"></script>
   <script src="flags.js"></script>
+  <script src="../pixiv-login.js"></script>
   <script src="options.js"></script>
 </body>
 </html>

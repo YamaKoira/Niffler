@@ -4,7 +4,9 @@
 
 mod host;
 mod jobs;
+mod logins;
 mod paths;
+mod pixiv_login;
 mod settings;
 mod shell;
 mod tools;
@@ -54,6 +56,8 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("download") => cmd_download(rest),
         Some("run") => cmd_run(rest),
+        // Started in the background by the Firefox add-on's "Log in to Pixiv": see pixiv_login.rs
+        Some("pixiv-login") => pixiv_login::run_helper(rest.first().map(String::as_str).unwrap_or("")),
         Some("jobs") => cmd_jobs(),
         Some("kill") => cmd_kill(rest),
         Some("clear") => cmd_clear(),
@@ -79,7 +83,7 @@ fn main() -> ExitCode {
 fn help() {
     println!("{}", build_label());
     println!();
-    println!("  niffler download <url>   download now, with a live count");
+    println!("  niffler download <url> [--ugoira video|gif]   download now, with a live count");
     println!("  niffler jobs             list downloads and their status");
     println!("  niffler kill <id>        stop a download (gallery-dl)");
     println!("  niffler clear            forget finished downloads");
@@ -97,7 +101,13 @@ fn parse_id(rest: &[String]) -> Result<u32, String> {
 
 fn cmd_download(rest: &[String]) -> Result<(), String> {
     let url = rest.first().ok_or("give a URL")?;
-    let started = jobs::start(url)?;
+    // optional: --ugoira video|gif (what to make of Pixiv ugoira; default = your setting)
+    let ugoira = match rest.get(1).map(String::as_str) {
+        Some("--ugoira") => rest.get(2).map(String::as_str).ok_or("--ugoira needs video or gif")?,
+        Some(other) => return Err(format!("unknown option {other}")),
+        None => "",
+    };
+    let started = jobs::start(url, ugoira)?;
     println!("Job #{} -> {}", started.job.id, started.job.dir);
     jobs::run(started.job.id, true)?;
     let job = jobs::get(started.job.id).ok_or("job vanished")?;

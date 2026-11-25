@@ -2,11 +2,10 @@
 //! each download as a separate background process, so it carries on by itself.
 
 use crate::settings::{self, Settings};
-use crate::{jobs, paths, shell, tools};
+use crate::{jobs, logins, paths, pixiv_login, shell, tools};
 use serde_json::{json, Value};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 pub fn run() {
     let mut stdin = io::stdin().lock();
@@ -37,7 +36,9 @@ fn handle(msg: &Value) -> Value {
         Some("ping") => json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}),
         Some("download") => {
             let url = msg["url"].as_str().unwrap_or("");
-            match jobs::start(url) {
+            // what the menu picked for Pixiv ugoira: "video", "gif", or nothing = the default
+            let ugoira = msg["ugoira"].as_str().unwrap_or("");
+            match jobs::start(url, ugoira) {
                 Err(e) => json!({"ok": false, "error": e}),
                 Ok(started) => match spawn_runner(started.job.id) {
                     Ok(()) => json!({"ok": true, "id": started.job.id, "dir": started.job.dir}),
@@ -90,11 +91,33 @@ fn handle(msg: &Value) -> Value {
             Ok(path) => json!({"ok": true, "path": path}),
             Err(e) => json!({"ok": false, "error": e}),
         },
+        // Logins. The token itself never goes back to the page, only whether there is one.
+        Some("login_status") => json!({"ok": true, "pixiv": logins::logged_in("pixiv")}),
+        Some("save_token") => match (msg["site"].as_str(), msg["token"].as_str()) {
+            (Some(site), Some(token)) => unit(logins::save_token(site, token)),
+            _ => json!({"ok": false, "error": "missing site or token"}),
+        },
+        Some("clear_token") => match msg["site"].as_str() {
+            Some(site) => unit(logins::remove_token(site)),
+            None => json!({"ok": false, "error": "missing site"}),
+        },
+        Some("pixiv_login_start") => match pixiv_login::start() {
+            Ok(url) => json!({"ok": true, "url": url}),
+            Err(e) => json!({"ok": false, "error": e}),
+        },
+        Some("pixiv_login_code") => unit(pixiv_login::submit_code(msg["code"].as_str().unwrap_or(""))),
+        Some("pixiv_login_state") => {
+            let s = pixiv_login::state();
+            json!({"ok": true, "state": s.state, "error": s.error})
+        }
+        Some("pixiv_login_cancel") => unit(pixiv_login::cancel()),
         Some("status") => json!({
             "ok": true,
             "version": env!("CARGO_PKG_VERSION"),
             "build": if crate::DEV_BUILD { "dev" } else { "release" },
             "gallery_dl": tools::gallery_dl_version(),
+            "ffmpeg": tools::ffmpeg_version(),
+            "pixiv_login": logins::logged_in("pixiv"),
             "settings_path": paths::settings_path().to_string_lossy(),
         }),
         _ => json!({"ok": false, "error": "unknown message type"}),
@@ -103,28 +126,7 @@ fn handle(msg: &Value) -> Value {
 
 /// Starts `niffler run <id>` detached, so the download carries on by itself.
 fn spawn_runner(id: u32) -> io::Result<()> {
-    let mut cmd = Command::new(std::env::current_exe()?);
-    cmd.arg("run").arg(id.to_string()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
-        // Try to leave Firefox's job object so downloads survive the browser
-        // closing. If Windows refuses, start without breaking away.
-        cmd.creation_flags(DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB);
-        if cmd.spawn().is_ok() {
-            return Ok(());
-        }
-        cmd.creation_flags(DETACHED_PROCESS);
-    }
-    #[cfg(unix)]
-    {
-        // Own process group: signals aimed at Firefox's group don't reach the download.
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
-    cmd.spawn().map(|_| ())
+    shell::spawn_detached(&["run".to_string(), id.to_string()])
 }
 
 fn job_id(msg: &Value) -> Option<u32> {
@@ -231,6 +233,30 @@ mod tests {
         let r = handle(&json!({"type": "save_settings", "settings": {"general": {"use_archive": "yes"}, "site": []}}));
         assert_eq!(r["ok"], false);
         assert!(r["error"].as_str().unwrap().starts_with("bad settings"));
+    }
+
+    #[test]
+    fn download_refuses_an_unknown_ugoira_choice_and_tokens_need_a_site() {
+        let r = handle(&json!({"type": "download", "url": "https://x.test/a", "ugoira": "avi"}));
+        assert_eq!(r["ok"], false);
+        assert_eq!(r["error"], "ugoira must be video or gif");
+        for msg in [json!({"type": "save_token"}), json!({"type": "save_token", "site": "pixiv"}), json!({"type": "save_token", "token": "x"})] {
+            assert_eq!(handle(&msg)["error"], "missing site or token");
+        }
+        assert_eq!(handle(&json!({"type": "clear_token"}))["error"], "missing site");
+        // refused before any file is touched: wrong site, bad token
+        assert!(handle(&json!({"type": "save_token", "site": "twitter", "token": "abcdefghijklmnopqrstuvwxyz"}))["error"].as_str().unwrap().contains("no login"));
+        assert!(handle(&json!({"type": "save_token", "site": "pixiv", "token": "nope"}))["error"].as_str().unwrap().contains("refresh token"));
+    }
+
+    #[test]
+    fn a_pixiv_login_code_must_look_like_one_before_anything_happens() {
+        for code in ["", "short", "has space in it here", "a/b/c/d/e/f/g/h/i/j", &"x".repeat(201)] {
+            let r = handle(&json!({"type": "pixiv_login_code", "code": code}));
+            assert_eq!(r["ok"], false, "{code}");
+            assert!(r["error"].as_str().unwrap().contains("login code"), "{code}");
+        }
+        assert_eq!(handle(&json!({"type": "pixiv_login_code"}))["ok"], false);
     }
 
     #[test]

@@ -74,7 +74,16 @@ async function refresh() {
   timer = setTimeout(refresh, 4000); // come back and let the icon settle to idle
 }
 
+// What each menu entry asks the core to do with a Pixiv ugoira (animation).
+const MENU = {
+  "niffler-download": { title: "Download", ugoira: "" }, // your default: Settings
+  "niffler-ugoira-video": { title: "Download, ugoira as video", ugoira: "video" },
+  "niffler-ugoira-gif": { title: "Download, ugoira as GIF", ugoira: "gif" },
+};
+
 async function onMenuClick(info) {
+  const choice = MENU[info.menuItemId];
+  if (!choice) return;
   const url = pickUrl(info);
   flashError = null;
   if (!url) {
@@ -85,7 +94,7 @@ async function onMenuClick(info) {
   }
   setIcon("active", "Niffler: starting...");
   try {
-    const reply = await host({ type: "download", url });
+    const reply = await host({ type: "download", url, ugoira: choice.ugoira });
     if (!reply || !reply.ok) {
       flashError = (reply && reply.error) || "the core did not accept the download";
       setIcon("error", "Niffler: " + flashError);
@@ -101,18 +110,30 @@ async function onMenuClick(info) {
   refresh();
 }
 
+const CONTEXTS = ["link", "image", "video", "audio", "page"];
 browser.contextMenus.removeAll().then(() => {
-  browser.contextMenus.create({
-    id: "niffler",
-    title: "Niffler",
-    contexts: ["link", "image", "video", "audio", "page"],
-  });
+  // One "Niffler" entry that opens a small submenu.
+  browser.contextMenus.create({ id: "niffler", title: "Niffler", contexts: CONTEXTS });
+  for (const [id, entry] of Object.entries(MENU)) {
+    browser.contextMenus.create({ id, parentId: "niffler", title: entry.title, contexts: CONTEXTS });
+  }
 });
 browser.contextMenus.onClicked.addListener(onMenuClick);
 
+// Pixiv login (see pixiv-login.js). The settings page shows the result.
+const pixivLogin = PixivLogin.create({
+  host,
+  browser,
+  notify: (result) => browser.runtime.sendMessage({ type: "pixiv_login_result", ...result }).catch(() => {}),
+});
+browser.tabs.onRemoved.addListener((tabId) => pixivLogin.tabClosed(tabId));
+
 // The popup asks us to re-check right after it changed something (cancel, clear).
 browser.runtime.onMessage.addListener((msg) => {
-  if (msg && msg.type === "refresh") refresh();
+  if (!msg) return;
+  if (msg.type === "refresh") refresh();
+  if (msg.type === "pixiv_login_start") return pixivLogin.start();
+  if (msg.type === "pixiv_login_cancel") return pixivLogin.cancel().then(() => ({ ok: true }));
 });
 
 refresh();

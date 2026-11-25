@@ -6,11 +6,12 @@ have() { command -v "$1" >/dev/null 2>&1; }
 
 # check_deps build|run
 # Lists what is missing and how to get it on Arch. Returns 1 if anything is.
-#   run   = what Niffler needs at runtime: gallery-dl
+#   run   = what Niffler needs at runtime: gallery-dl (ffmpeg is optional: Pixiv ugoira only)
 #   build = the same, plus Rust (rust or rustup) and a C linker
 check_deps() {
-    local mode="${1:-run}" pkgs=() notes=()
+    local mode="${1:-run}" pkgs=() notes=() optional=()
     have gallery-dl || pkgs+=(gallery-dl)
+    have ffmpeg || optional+=("ffmpeg (turns Pixiv ugoira into video or GIF): sudo pacman -S --needed ffmpeg")
     if [ "$mode" = build ]; then
         if have cargo && cargo --version >/dev/null 2>&1; then
             :
@@ -22,6 +23,8 @@ check_deps() {
         fi
         { have cc || have gcc; } || pkgs+=(gcc)
     fi
+    local o
+    for o in "${optional[@]}"; do echo "  Optional: $o"; done
     if [ ${#pkgs[@]} -eq 0 ] && [ ${#notes[@]} -eq 0 ]; then
         return 0
     fi
