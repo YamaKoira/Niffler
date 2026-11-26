@@ -1,4 +1,4 @@
-// Niffler background script: one context-menu entry, and the toolbar icon that shows how it is going.
+// Niffler background script: the context menu, and the toolbar icon that shows how it is going.
 "use strict";
 
 const ICONS = {
@@ -75,11 +75,16 @@ async function refresh() {
 }
 
 // What each menu entry asks the core to do with a Pixiv ugoira (animation).
+// Keep the entries in alphabetical order: this is the order they appear in the menu.
+// pixivOnly entries are only offered on pixiv.net pages, they mean nothing elsewhere.
+// These are top-level entries on purpose: with one visible entry Firefox shows it as a plain
+// button, with several it groups them under a "Niffler" submenu by itself.
 const MENU = {
-  "niffler-download": { title: "Download", ugoira: "" }, // your default: Settings
-  "niffler-ugoira-video": { title: "Download, ugoira as video", ugoira: "video" },
-  "niffler-ugoira-gif": { title: "Download, ugoira as GIF", ugoira: "gif" },
+  "niffler-download": { title: "Download with Niffler", ugoira: "" }, // your default: Settings
+  "niffler-ugoira-gif": { title: "Download, ugoira as GIF", ugoira: "gif", pixivOnly: true },
+  "niffler-ugoira-video": { title: "Download, ugoira as video", ugoira: "video", pixivOnly: true },
 };
+const PIXIV_PAGES = ["*://*.pixiv.net/*"]; // also matches pixiv.net itself
 
 async function onMenuClick(info) {
   const choice = MENU[info.menuItemId];
@@ -112,10 +117,10 @@ async function onMenuClick(info) {
 
 const CONTEXTS = ["link", "image", "video", "audio", "page"];
 browser.contextMenus.removeAll().then(() => {
-  // One "Niffler" entry that opens a small submenu.
-  browser.contextMenus.create({ id: "niffler", title: "Niffler", contexts: CONTEXTS });
   for (const [id, entry] of Object.entries(MENU)) {
-    browser.contextMenus.create({ id, parentId: "niffler", title: entry.title, contexts: CONTEXTS });
+    const item = { id, title: entry.title, contexts: CONTEXTS };
+    if (entry.pixivOnly) item.documentUrlPatterns = PIXIV_PAGES;
+    browser.contextMenus.create(item);
   }
 });
 browser.contextMenus.onClicked.addListener(onMenuClick);

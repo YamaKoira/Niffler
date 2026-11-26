@@ -5,14 +5,16 @@ Right-click anything shiny and Niffler collects the whole gallery with
 a Firefox add-on plus a small Rust program (`niffler`) that Firefox starts through native messaging.
 Windows and Arch Linux. Firefox only for now.
 
-Version 0.3.0: right-click download with a small submenu, a live count, a settings page with general settings and per-site rules, and Pixiv support (login and ugoira as video or GIF).
+Version 0.4.0: right-click download (a submenu on Pixiv), Pixiv downloads staged in a hidden folder, a live count, a settings page with general settings and per-site rules, and Pixiv support (login and ugoira as video or GIF).
 
 ## What it does
 
-- **One context-menu entry, "Niffler"**, with a small submenu. Everything starts the download immediately:
-  - **Download**: uses your settings.
-  - **Download, ugoira as video** and **Download, ugoira as GIF**: the same, but a Pixiv ugoira (an animation) is
-    turned into a video or a GIF for this one download. Links without an ugoira are unaffected.
+- **Right-click download.** On most sites the menu is one button, **Download with Niffler**. On pixiv.net Firefox groups
+  it with the ugoira entries under a "Niffler" submenu. Everything starts the download immediately:
+  - **Download with Niffler**: uses your settings.
+  - **Download, ugoira as GIF** and **Download, ugoira as video**: the same, but a Pixiv ugoira (an animation) is
+    turned into a GIF or a video for this one download. Links without an ugoira are unaffected. These two only
+    appear when you right-click on a pixiv.net page.
   - Which address is used: a link's target if you right-clicked a link, otherwise the page you are on (a gallery lives on its
     page, so right-clicking one image of a post means the post). The image file itself is only the last resort.
 - **A live count.** The popup shows `30 so far...` (and `(4 skipped)` for files you already had) and
@@ -73,6 +75,12 @@ a refresh token you already have, for example from `gallery-dl oauth:pixiv`. The
 **Ugoira** needs ffmpeg. The Windows installer fetches it (the latest build, no fixed checksum, as in Reynard); on Linux install
 `ffmpeg` with pacman. Without it everything else still works. Niffler passes gallery-dl's `--ugoira mp4|webm|gif|zip`; if you
 write your own `--ugoira` in the flags, yours is used.
+
+**Staging folder.** gallery-dl saves an ugoira as one file per frame and only makes the video or GIF after the last frame. So Pixiv
+downloads go into a hidden `.niffler-tmp` folder inside the target folder (hidden on Windows too), and when the download ends,
+finished files are moved into place with the same sub-folders. Your folder never fills with frames. A file you already have is kept,
+unfinished `.part` files are dropped, and after a crash the leftovers are moved into place by the next Pixiv download. Other sites
+download straight into the folder.
 
 The add-on needs the *webRequest* permissions for `app-api.pixiv.net` only to catch that one callback.
 

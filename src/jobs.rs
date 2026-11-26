@@ -4,6 +4,7 @@
 
 use crate::paths;
 use crate::settings::{Resolved, Settings};
+use crate::staging;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
@@ -364,6 +365,12 @@ struct Attempt {
     last: String,
 }
 
+/// Whether a job may still be writing files: it is queued or running, or it ended less than a
+/// minute ago (a cancelled download is still moving its files into place).
+fn in_use(id: u32) -> bool {
+    get(id).is_some_and(|j| matches!(j.status.as_str(), "queued" | "running") || now().saturating_sub(j.finished) < 60)
+}
+
 /// Runs one queued job to the end. `verbose` prints the count to the terminal.
 pub fn run(id: u32, verbose: bool) -> Result<(), String> {
     let job = get(id).ok_or_else(|| format!("no job #{id}"))?;
@@ -379,9 +386,20 @@ pub fn run(id: u32, verbose: bool) -> Result<(), String> {
         return Err(fail(id, format!("cannot create the folder {}: {e}", job.dir)));
     }
 
+    // Pixiv goes through a hidden staging folder inside the target folder, so the frames of an
+    // ugoira never fill the real one. Whatever is finished is moved into place afterwards.
+    let target = PathBuf::from(&job.dir);
+    let stage: Option<PathBuf> = if staging::needs_staging(&job.url) {
+        staging::recover(&target, in_use); // leftovers of a download that never got to merge
+        staging::create(&target, id).ok() // if this fails, download straight into the folder
+    } else {
+        None
+    };
+    let download_dir = stage.as_ref().map_or_else(|| job.dir.clone(), |s| s.to_string_lossy().into_owned());
+
     let conf = paths::gallery_conf_path();
     let archive = paths::archive_path();
-    let args = build_args(&resolved, &job.url, &job.dir, &job.ugoira, conf.is_file().then_some(conf.as_path()), Some(archive.as_path()));
+    let args = build_args(&resolved, &job.url, &download_dir, &job.ugoira, conf.is_file().then_some(conf.as_path()), Some(archive.as_path()));
 
     let mut cmd = Command::new(&tool);
     cmd.current_dir(&data)
@@ -409,7 +427,22 @@ pub fn run(id: u32, verbose: bool) -> Result<(), String> {
         cmd.process_group(0); // its own group, so Cancel can stop everything it started
     }
 
-    let Attempt { success, code, err_lines, saved, skipped, last } = execute(id, cmd, &tool, verbose)?;
+    let Attempt { success, code, err_lines, mut saved, mut skipped, mut last } = execute(id, cmd, &tool, verbose)?;
+
+    // Move what is finished out of the staging folder (also after an error or a cancel).
+    let mut stage_note = String::new();
+    if let Some(stage) = &stage {
+        let m = staging::merge(stage, &target);
+        // What landed in your folder is the honest count: the frames gallery-dl deletes after
+        // making the video were counted while they streamed by, but they are not there.
+        saved = m.moved;
+        skipped += m.already_there;
+        let mapped = staging::final_path(&last, stage, &target).filter(|p| p.exists());
+        last = mapped.or(m.newest.map(|(_, p)| p)).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        if m.failed > 0 {
+            stage_note = format!("{} could not be moved out of {}. They are still there.", files(m.failed), stage.display());
+        }
+    }
 
     let error = {
         let base = explain_error(&err_lines, code);
@@ -418,8 +451,8 @@ pub fn run(id: u32, verbose: bool) -> Result<(), String> {
     update(id, |j| {
         j.saved = saved;
         j.skipped = skipped;
-        if !last.is_empty() {
-            j.last = last;
+        if !last.is_empty() || stage.is_some() {
+            j.last = last; // with staging, an empty answer clears a path that no longer exists
         }
         if success {
             j.status = "done".into();
@@ -428,6 +461,9 @@ pub fn run(id: u32, verbose: bool) -> Result<(), String> {
         } else if j.status != "cancelled" {
             j.status = "error".into();
             j.error = error;
+        }
+        if !stage_note.is_empty() {
+            j.note = if j.note.is_empty() { stage_note } else { format!("{} {stage_note}", j.note) };
         }
         if j.status == "cancelled" {
             j.progress = format!("{} saved before cancelling", files(saved));
