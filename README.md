@@ -5,7 +5,7 @@ Right-click anything shiny and Niffler collects the whole gallery with
 a Firefox add-on plus a small Rust program (`niffler`) that Firefox starts through native messaging.
 Windows and Arch Linux. Firefox only for now.
 
-Version 0.5.0: right-click download (a submenu on Pixiv), Pixiv downloads staged in a hidden folder, a live count, a settings page with general settings and per-site rules, and Pixiv support (login and ugoira as video or GIF).
+Version 0.5.1: right-click download (a submenu on Pixiv), a live count, a settings page with general settings and per-site rules, and Pixiv support (login and ugoira as video or GIF).
 
 ## What it does
 
@@ -23,8 +23,7 @@ Version 0.5.0: right-click download (a submenu on Pixiv), Pixiv downloads staged
 - **Skips what you already have, by looking at the folder.** There is no list of past downloads: a file that is
   already in the download folder is skipped, and one you deleted is simply downloaded again. So you can
   download a Pixiv ugoira as a GIF, change your mind, and download it as a video too: both files end up side by
-  side. (Pixiv goes through the staging folder below, so Pixiv files are fetched first and a copy you already had is
-  dropped when they are moved into place.)
+  side. Everything downloads straight into the folder; there is no staging folder.
 - **Toolbar icon states.** idle (grey), active (orange), done (green), error (red).
 - **Cancel** stops gallery-dl and everything it started. **Folder** shows the last saved file in its folder.
 - Downloads keep running if you close Firefox.
@@ -85,11 +84,11 @@ a refresh token you already have, for example from `gallery-dl oauth:pixiv`. The
 `ffmpeg` with pacman. Without it everything else still works. Niffler passes gallery-dl's `--ugoira mp4|webm|gif|zip`; if you
 write your own `--ugoira` in the flags, yours is used.
 
-**Staging folder.** gallery-dl saves an ugoira as one file per frame and only makes the video or GIF after the last frame. So Pixiv
-downloads go into a hidden `.niffler-tmp` folder inside the target folder (hidden on Windows too), and when the download ends,
-finished files are moved into place with the same sub-folders. Your folder never fills with frames. A file you already have is kept,
-unfinished `.part` files are dropped, and after a crash the leftovers are moved into place by the next Pixiv download. Other sites
-download straight into the folder.
+**Skipping an ugoira.** For *video* and *GIF*, Niffler asks gallery-dl for the animation's single ZIP (`extractor.ugoira=true`)
+instead of one file per frame. gallery-dl then checks for the finished video or GIF (its name, with the new extension) before
+downloading anything, so one you already have is skipped, a GIF does not block a video, and no frames pile up in your folder.
+*Keep the frames (ZIP)* still downloads frame by frame. Version 0.4.x and 0.5.0 used a hidden `.niffler-tmp` staging folder; if
+one is left over inside a download folder it is safe to delete.
 
 The add-on needs the *webRequest* permissions for `app-api.pixiv.net` only to catch that one callback.
 

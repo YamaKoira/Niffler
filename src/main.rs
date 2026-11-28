@@ -9,7 +9,6 @@ mod paths;
 mod pixiv_login;
 mod settings;
 mod shell;
-mod staging;
 mod tools;
 
 use settings::Settings;

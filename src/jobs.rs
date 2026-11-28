@@ -4,7 +4,6 @@
 
 use crate::paths;
 use crate::settings::{Resolved, Settings};
-use crate::staging;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
@@ -301,11 +300,21 @@ pub fn build_args(r: &Resolved, url: &str, dir: &str, ugoira: &str, conf: Option
         args.push("-f".into());
         args.push(r.filename.clone());
     }
-    // Pixiv ugoira: download the original frames and let ffmpeg make a video or GIF. A
-    // --ugoira you wrote yourself in the flags wins, otherwise the animation would be converted twice.
+    // Pixiv ugoira: let ffmpeg make a video or GIF. A --ugoira you wrote yourself in the flags
+    // wins, otherwise the animation would be converted twice.
     if !r.args.iter().any(|a| a == "--ugoira" || a.starts_with("--ugoira=")) {
+        let format = r.ugoira_format(ugoira);
         args.push("--ugoira".into());
-        args.push(r.ugoira_format(ugoira));
+        args.push(format.clone());
+        if format != "zip" {
+            // --ugoira alone asks for one file per frame, which gallery-dl cannot skip: the frames
+            // are deleted after the conversion, so it never finds anything it already has. Asking for
+            // the animation's single zip makes gallery-dl look for the finished video or GIF
+            // (its file name, with the new extension) before downloading anything, so an
+            // existing file is skipped, a GIF does not block a video, and no frames pile up.
+            args.push("-o".into());
+            args.push("extractor.ugoira=true".into());
+        }
     }
     args.extend(r.args.iter().cloned());
     args.push(url.to_string());
@@ -359,12 +368,6 @@ struct Attempt {
     last: String,
 }
 
-/// Whether a job may still be writing files: it is queued or running, or it ended less than a
-/// minute ago (a cancelled download is still moving its files into place).
-fn in_use(id: u32) -> bool {
-    get(id).is_some_and(|j| matches!(j.status.as_str(), "queued" | "running") || now().saturating_sub(j.finished) < 60)
-}
-
 /// Runs one queued job to the end. `verbose` prints the count to the terminal.
 pub fn run(id: u32, verbose: bool) -> Result<(), String> {
     let job = get(id).ok_or_else(|| format!("no job #{id}"))?;
@@ -380,19 +383,8 @@ pub fn run(id: u32, verbose: bool) -> Result<(), String> {
         return Err(fail(id, format!("cannot create the folder {}: {e}", job.dir)));
     }
 
-    // Pixiv goes through a hidden staging folder inside the target folder, so the frames of an
-    // ugoira never fill the real one. Whatever is finished is moved into place afterwards.
-    let target = PathBuf::from(&job.dir);
-    let stage: Option<PathBuf> = if staging::needs_staging(&job.url) {
-        staging::recover(&target, in_use); // leftovers of a download that never got to merge
-        staging::create(&target, id).ok() // if this fails, download straight into the folder
-    } else {
-        None
-    };
-    let download_dir = stage.as_ref().map_or_else(|| job.dir.clone(), |s| s.to_string_lossy().into_owned());
-
     let conf = paths::gallery_conf_path();
-    let args = build_args(&resolved, &job.url, &download_dir, &job.ugoira, conf.is_file().then_some(conf.as_path()));
+    let args = build_args(&resolved, &job.url, &job.dir, &job.ugoira, conf.is_file().then_some(conf.as_path()));
 
     let mut cmd = Command::new(&tool);
     cmd.current_dir(&data)
@@ -420,22 +412,7 @@ pub fn run(id: u32, verbose: bool) -> Result<(), String> {
         cmd.process_group(0); // its own group, so Cancel can stop everything it started
     }
 
-    let Attempt { success, code, err_lines, mut saved, mut skipped, mut last } = execute(id, cmd, &tool, verbose)?;
-
-    // Move what is finished out of the staging folder (also after an error or a cancel).
-    let mut stage_note = String::new();
-    if let Some(stage) = &stage {
-        let m = staging::merge(stage, &target);
-        // What landed in your folder is the honest count: the frames gallery-dl deletes after
-        // making the video were counted while they streamed by, but they are not there.
-        saved = m.moved;
-        skipped += m.already_there;
-        let mapped = staging::final_path(&last, stage, &target).filter(|p| p.exists());
-        last = mapped.or(m.newest.map(|(_, p)| p)).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-        if m.failed > 0 {
-            stage_note = format!("{} could not be moved out of {}. They are still there.", files(m.failed), stage.display());
-        }
-    }
+    let Attempt { success, code, err_lines, saved, skipped, last } = execute(id, cmd, &tool, verbose)?;
 
     let error = {
         let base = explain_error(&err_lines, code);
@@ -444,8 +421,8 @@ pub fn run(id: u32, verbose: bool) -> Result<(), String> {
     update(id, |j| {
         j.saved = saved;
         j.skipped = skipped;
-        if !last.is_empty() || stage.is_some() {
-            j.last = last; // with staging, an empty answer clears a path that no longer exists
+        if !last.is_empty() {
+            j.last = last;
         }
         if success {
             j.status = "done".into();
@@ -454,9 +431,6 @@ pub fn run(id: u32, verbose: bool) -> Result<(), String> {
         } else if j.status != "cancelled" {
             j.status = "error".into();
             j.error = error;
-        }
-        if !stage_note.is_empty() {
-            j.note = if j.note.is_empty() { stage_note } else { format!("{} {stage_note}", j.note) };
         }
         if j.status == "cancelled" {
             j.progress = format!("{} saved before cancelling", files(saved));
@@ -622,12 +596,12 @@ mod tests {
         let args = build_args(&r, "https://x.test/post/1", "/dl", "", Some(conf));
         assert_eq!(
             args,
-            ["--config-ignore", "-c", "/c/gallery-dl.conf", "-d", "/dl", "--ugoira", "mp4", "--sleep", "2", "https://x.test/post/1"]
+            ["--config-ignore", "-c", "/c/gallery-dl.conf", "-d", "/dl", "--ugoira", "mp4", "-o", "extractor.ugoira=true", "--sleep", "2", "https://x.test/post/1"]
         );
         assert!(!args.iter().any(|a| a.contains("archive")), "no download list: existing files decide what is skipped");
         let r = resolved(false, "", &["--sleep", "2"]);
         let args = build_args(&r, "https://x.test/p", "/dl", "", None);
-        assert_eq!(args, ["--config-ignore", "-d", "/dl", "--ugoira", "mp4", "--sleep", "2", "https://x.test/p"]);
+        assert_eq!(args, ["--config-ignore", "-d", "/dl", "--ugoira", "mp4", "-o", "extractor.ugoira=true", "--sleep", "2", "https://x.test/p"]);
         assert_eq!(args.last().unwrap(), "https://x.test/p", "the URL is always last");
     }
 
@@ -635,7 +609,7 @@ mod tests {
     fn flat_folders_and_file_names_change_the_command_line() {
         let r = resolved(true, "{id}_{num}.{extension}", &[]);
         let args = build_args(&r, "https://x.test/p", "/dl", "", None);
-        assert_eq!(args, ["--config-ignore", "-D", "/dl", "-f", "{id}_{num}.{extension}", "--ugoira", "mp4", "https://x.test/p"]);
+        assert_eq!(args, ["--config-ignore", "-D", "/dl", "-f", "{id}_{num}.{extension}", "--ugoira", "mp4", "-o", "extractor.ugoira=true", "https://x.test/p"]);
     }
 
     #[test]
@@ -649,6 +623,23 @@ mod tests {
         assert_eq!(fmt(""), "mp4");
         assert_eq!(fmt("video"), "mp4");
         assert_eq!(fmt("gif"), "gif");
+    }
+
+    #[test]
+    fn video_and_gif_ask_for_the_zip_so_the_finished_file_can_be_skipped() {
+        let r = resolved(false, "", &[]);
+        for choice in ["video", "gif"] {
+            let args = build_args(&r, "https://x.test/p", "/dl", choice, None);
+            let i = args.iter().position(|a| a == "-o").expect("the zip is asked for");
+            assert_eq!(args[i + 1], "extractor.ugoira=true");
+            assert!(i > args.iter().position(|a| a == "--ugoira").unwrap(), "after --ugoira, which would otherwise win");
+        }
+        // keeping the frames as a ZIP stays a frame-by-frame download
+        let args = build_args(&resolved(false, "", &["--sleep", "1"]), "https://x.test/p", "/dl", "", None);
+        assert!(args.contains(&"extractor.ugoira=true".to_string()));
+        let mut zip = resolved(false, "", &[]);
+        zip.ugoira = "zip".into();
+        assert!(!build_args(&zip, "https://x.test/p", "/dl", "", None).contains(&"-o".to_string()));
     }
 
     #[test]
