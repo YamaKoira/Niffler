@@ -13,15 +13,9 @@ pub fn exe_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// History, logs, the download archive.
+/// History and logs.
 pub fn data_dir() -> PathBuf {
     exe_dir().join("data")
-}
-
-/// The list of files gallery-dl has already downloaded, so a second run of a gallery only
-/// fetches what is new.
-pub fn archive_path() -> PathBuf {
-    data_dir().join("archive.sqlite3")
 }
 
 /// Portable mode: a file named portable.txt next to niffler.exe means "keep

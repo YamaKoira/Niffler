@@ -92,7 +92,21 @@ fn handle(msg: &Value) -> Value {
             Err(e) => json!({"ok": false, "error": e}),
         },
         // Logins. The token itself never goes back to the page, only whether there is one.
-        Some("login_status") => json!({"ok": true, "pixiv": logins::logged_in("pixiv")}),
+        Some("login_status") => {
+            let mut r = json!({"ok": true, "pixiv": logins::logged_in("pixiv")});
+            for site in logins::API_SITES {
+                r[site] = json!(logins::api_account_of(site)); // the account only, never the key
+            }
+            r
+        }
+        Some("save_api_keys") => match (msg["site"].as_str(), msg["values"].as_object()) {
+            (Some(site), Some(values)) => unit(logins::save_api_keys(site, values)),
+            _ => json!({"ok": false, "error": "missing site or values"}),
+        },
+        Some("clear_api_keys") => match msg["site"].as_str() {
+            Some(site) => unit(logins::remove_api_keys(site)),
+            None => json!({"ok": false, "error": "missing site"}),
+        },
         Some("save_token") => match (msg["site"].as_str(), msg["token"].as_str()) {
             (Some(site), Some(token)) => unit(logins::save_token(site, token)),
             _ => json!({"ok": false, "error": "missing site or token"}),
@@ -230,7 +244,7 @@ mod tests {
             assert_eq!(r["ok"], false);
             assert_eq!(r["error"], "incomplete settings, nothing saved");
         }
-        let r = handle(&json!({"type": "save_settings", "settings": {"general": {"use_archive": "yes"}, "site": []}}));
+        let r = handle(&json!({"type": "save_settings", "settings": {"general": {"flat_folders": "yes"}, "site": []}}));
         assert_eq!(r["ok"], false);
         assert!(r["error"].as_str().unwrap().starts_with("bad settings"));
     }
@@ -247,6 +261,14 @@ mod tests {
         // refused before any file is touched: wrong site, bad token
         assert!(handle(&json!({"type": "save_token", "site": "twitter", "token": "abcdefghijklmnopqrstuvwxyz"}))["error"].as_str().unwrap().contains("no login"));
         assert!(handle(&json!({"type": "save_token", "site": "pixiv", "token": "nope"}))["error"].as_str().unwrap().contains("refresh token"));
+    }
+
+    #[test]
+    fn api_key_logins_are_refused_before_any_file_is_touched() {
+        assert_eq!(handle(&json!({"type": "save_api_keys", "site": "e621"}))["error"], "missing site or values");
+        assert_eq!(handle(&json!({"type": "clear_api_keys"}))["error"], "missing site");
+        assert!(handle(&json!({"type": "save_api_keys", "site": "twitter", "values": {}}))["error"].as_str().unwrap().contains("no API key login"));
+        assert!(handle(&json!({"type": "save_api_keys", "site": "e621", "values": {"username": "a"}}))["error"].as_str().unwrap().contains("api key"));
     }
 
     #[test]

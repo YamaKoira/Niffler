@@ -210,7 +210,7 @@ fn kill_tree(pid: u32) {
 pub enum Line {
     /// A file that was just saved (gallery-dl prints its path).
     Saved(String),
-    /// A file that was already there or in the archive (gallery-dl prints "# path").
+    /// A file that was already there (gallery-dl prints "# path").
     Skipped(String),
     Other,
 }
@@ -253,7 +253,7 @@ pub fn summary_text(saved: u32, skipped: u32) -> String {
 pub fn nothing_saved_note(saved: u32, skipped: u32) -> String {
     match (saved, skipped) {
         (0, 0) => "gallery-dl finished but found no files at this address.".into(),
-        (0, _) => "Everything here was already downloaded. Turn off use_archive in settings.toml to download it again.".into(),
+        (0, _) => "Everything here was already in the folder. Delete a file to download it again.".into(),
         _ => String::new(),
     }
 }
@@ -286,19 +286,13 @@ pub fn explain_error(err_lines: &[String], code: Option<i32>) -> String {
 }
 
 /// The gallery-dl command line for one download. The URL comes last.
-pub fn build_args(r: &Resolved, url: &str, dir: &str, ugoira: &str, conf: Option<&Path>, archive: Option<&Path>) -> Vec<String> {
+pub fn build_args(r: &Resolved, url: &str, dir: &str, ugoira: &str, conf: Option<&Path>) -> Vec<String> {
     // Niffler's own settings are the only source of options: never read the person's own
     // gallery-dl.conf, or one lying in the download folder.
     let mut args: Vec<String> = vec!["--config-ignore".into()];
     if let Some(conf) = conf {
         args.push("-c".into());
         args.push(conf.to_string_lossy().into_owned());
-    }
-    if r.archive {
-        if let Some(archive) = archive {
-            args.push("--download-archive".into());
-            args.push(archive.to_string_lossy().into_owned());
-        }
     }
     // -d = "below this folder, gallery-dl makes its own sub-folders"; -D = "exactly this folder"
     args.push(if r.flat { "-D" } else { "-d" }.into());
@@ -398,8 +392,7 @@ pub fn run(id: u32, verbose: bool) -> Result<(), String> {
     let download_dir = stage.as_ref().map_or_else(|| job.dir.clone(), |s| s.to_string_lossy().into_owned());
 
     let conf = paths::gallery_conf_path();
-    let archive = paths::archive_path();
-    let args = build_args(&resolved, &job.url, &download_dir, &job.ugoira, conf.is_file().then_some(conf.as_path()), Some(archive.as_path()));
+    let args = build_args(&resolved, &job.url, &download_dir, &job.ugoira, conf.is_file().then_some(conf.as_path()));
 
     let mut cmd = Command::new(&tool);
     cmd.current_dir(&data)
@@ -590,7 +583,7 @@ mod tests {
     #[test]
     fn only_an_empty_run_gets_a_note() {
         assert!(nothing_saved_note(0, 0).contains("no files"));
-        assert!(nothing_saved_note(0, 5).contains("already downloaded"));
+        assert!(nothing_saved_note(0, 5).contains("already in the folder"));
         assert_eq!(nothing_saved_note(3, 0), "");
         assert_eq!(nothing_saved_note(3, 2), "");
     }
@@ -610,11 +603,10 @@ mod tests {
         assert_eq!(explain_error(&[], None), "gallery-dl stopped.");
     }
 
-    fn resolved(archive: bool, flat: bool, filename: &str, args: &[&str]) -> Resolved {
+    fn resolved(flat: bool, filename: &str, args: &[&str]) -> Resolved {
         Resolved {
             dir: "/dl".into(),
             flat,
-            archive,
             filename: filename.into(),
             args: args.iter().map(|a| a.to_string()).collect(),
             matched: None,
@@ -626,31 +618,31 @@ mod tests {
     #[test]
     fn the_command_line_is_built_from_niffler_settings_only() {
         let conf = Path::new("/c/gallery-dl.conf");
-        let archive = Path::new("/d/archive.sqlite3");
-        let r = resolved(true, false, "", &["--sleep", "2"]);
-        let args = build_args(&r, "https://x.test/post/1", "/dl", "", Some(conf), Some(archive));
+        let r = resolved(false, "", &["--sleep", "2"]);
+        let args = build_args(&r, "https://x.test/post/1", "/dl", "", Some(conf));
         assert_eq!(
             args,
-            ["--config-ignore", "-c", "/c/gallery-dl.conf", "--download-archive", "/d/archive.sqlite3", "-d", "/dl", "--ugoira", "mp4", "--sleep", "2", "https://x.test/post/1"]
+            ["--config-ignore", "-c", "/c/gallery-dl.conf", "-d", "/dl", "--ugoira", "mp4", "--sleep", "2", "https://x.test/post/1"]
         );
-        let r = resolved(false, false, "", &["--sleep", "2"]);
-        let args = build_args(&r, "https://x.test/p", "/dl", "", None, Some(archive));
+        assert!(!args.iter().any(|a| a.contains("archive")), "no download list: existing files decide what is skipped");
+        let r = resolved(false, "", &["--sleep", "2"]);
+        let args = build_args(&r, "https://x.test/p", "/dl", "", None);
         assert_eq!(args, ["--config-ignore", "-d", "/dl", "--ugoira", "mp4", "--sleep", "2", "https://x.test/p"]);
         assert_eq!(args.last().unwrap(), "https://x.test/p", "the URL is always last");
     }
 
     #[test]
     fn flat_folders_and_file_names_change_the_command_line() {
-        let r = resolved(false, true, "{id}_{num}.{extension}", &[]);
-        let args = build_args(&r, "https://x.test/p", "/dl", "", None, None);
+        let r = resolved(true, "{id}_{num}.{extension}", &[]);
+        let args = build_args(&r, "https://x.test/p", "/dl", "", None);
         assert_eq!(args, ["--config-ignore", "-D", "/dl", "-f", "{id}_{num}.{extension}", "--ugoira", "mp4", "https://x.test/p"]);
     }
 
     #[test]
     fn the_menu_choice_decides_the_ugoira_format() {
-        let r = resolved(false, false, "", &[]);
+        let r = resolved(false, "", &[]);
         let fmt = |choice: &str| {
-            let args = build_args(&r, "https://x.test/p", "/dl", choice, None, None);
+            let args = build_args(&r, "https://x.test/p", "/dl", choice, None);
             let i = args.iter().position(|a| a == "--ugoira").expect("always asks for an ugoira format");
             args[i + 1].clone()
         };
@@ -662,8 +654,8 @@ mod tests {
     #[test]
     fn your_own_ugoira_flag_is_not_doubled() {
         for own in [vec!["--ugoira", "webm"], vec!["--ugoira=gif"]] {
-            let r = resolved(false, false, "", &own);
-            let args = build_args(&r, "https://x.test/p", "/dl", "gif", None, None);
+            let r = resolved(false, "", &own);
+            let args = build_args(&r, "https://x.test/p", "/dl", "gif", None);
             assert_eq!(args.iter().filter(|a| a.starts_with("--ugoira")).count(), 1, "{args:?}");
         }
     }

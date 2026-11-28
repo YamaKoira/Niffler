@@ -165,8 +165,6 @@ function siteComponent(site) {
 
   const flat = choiceSelect("flat-choice", "Whether this site's files go into sub-folders", "Follow the general setting", "No sub-folders", "Make sub-folders");
   flat.value = toChoice(site.flat_folders);
-  const archive = choiceSelect("archive-choice", "Whether this site skips files it already downloaded", "Follow the general setting", "Skip files downloaded before", "Download everything again");
-  archive.value = toChoice(site.use_archive);
 
   const ugoira = el("select", { class: "ugoira-choice", title: "What a plain Download does with a Pixiv ugoira on this site" },
     el("option", { value: "" }, "Follow the general setting"), el("option", { value: "video" }, "Make a video"),
@@ -186,7 +184,6 @@ function siteComponent(site) {
     el("label", { class: "field" }, el("span", { class: "label" }, "Folder"),
       el("span", { class: "with-button" }, dir, el("button", { class: "btn browse", type: "button", onclick: () => browseInto(dir) }, "Browse..."))),
     el("label", { class: "field" }, el("span", { class: "label" }, "Sub-folders"), flat),
-    el("label", { class: "field" }, el("span", { class: "label" }, "Archive"), archive),
     el("label", { class: "field" }, el("span", { class: "label" }, "File names"), filename),
     el("label", { class: "field" }, el("span", { class: "label" }, "Ugoira"), ugoira),
     editor.root
@@ -198,7 +195,6 @@ function siteComponent(site) {
     dir,
     inherit,
     flat,
-    archive,
     filename,
     ugoira,
     editor,
@@ -216,7 +212,6 @@ function siteComponent(site) {
       inherit_args: inherit.checked,
       filename: filename.value.trim(),
       flat_folders: fromChoice(flat.value),
-      use_archive: fromChoice(archive.value),
       ugoira: ugoira.value,
     }),
   };
@@ -249,7 +244,7 @@ function remove(comp) {
 }
 
 $("#add-site").addEventListener("click", () => {
-  const comp = siteComponent({ patterns: [], dir: "", args: "", inherit_args: true, filename: "", flat_folders: null, use_archive: null, ugoira: "" });
+  const comp = siteComponent({ patterns: [], dir: "", args: "", inherit_args: true, filename: "", flat_folders: null, ugoira: "" });
   sites.push(comp);
   renderSites();
   updateDirty();
@@ -267,7 +262,6 @@ function collect() {
       extra_args: defaults ? defaults.getArgs() : "",
       filename: $("#filename").value.trim(),
       flat_folders: $("#flat-folders").checked,
-      use_archive: $("#use-archive").checked,
       ugoira: $("#ugoira").value,
       ugoira_video: $("#ugoira-video").value,
       ffmpeg_dir: $("#ffmpeg-dir").value.trim(),
@@ -316,7 +310,6 @@ function fill(settings) {
   $("#gallery-dl").value = g.gallery_dl || "";
   $("#filename").value = g.filename || "";
   $("#flat-folders").checked = !!g.flat_folders;
-  $("#use-archive").checked = g.use_archive !== false;
   $("#ugoira").value = g.ugoira || "video";
   $("#ugoira-video").value = g.ugoira_video || "mp4";
   $("#ffmpeg-dir").value = g.ffmpeg_dir || "";
@@ -377,7 +370,6 @@ function renderTry() {
   const g = now.general;
   const folder = (site && site.dir) || g.default_dir;
   const flat = site && typeof site.flat_folders === "boolean" ? site.flat_folders : g.flat_folders;
-  const archive = site && typeof site.use_archive === "boolean" ? site.use_archive : g.use_archive;
   const names = (site && site.filename) || g.filename;
   const ugoiraChoice = (site && site.ugoira) || g.ugoira;
   const ugoiraText = ugoiraChoice === "video" ? `a video (${g.ugoira_video})` : ugoiraChoice === "gif" ? "a GIF" : "kept as a ZIP of frames";
@@ -387,8 +379,7 @@ function renderTry() {
     el("div", {}, "Folder: ", el("code", {}, folder), flat ? " (no sub-folders)" : " (gallery-dl adds sub-folders)"),
     el("div", {}, "Flags: ", el("code", {}, flags || "(none)")),
     el("div", {}, "File names: ", el("code", {}, names || "(gallery-dl's default)")),
-    el("div", {}, "Pixiv ugoira: ", ugoiraText),
-    el("div", {}, archive ? "Files downloaded before are skipped." : "Everything is downloaded again, even files you already have.")
+    el("div", {}, "Pixiv ugoira: ", ugoiraText)
   );
 }
 
@@ -407,6 +398,11 @@ async function refreshLogin() {
     $("#pixiv-status").textContent = yes ? "Logged in" : "Not logged in";
     $("#pixiv-login").textContent = yes ? "Log in again" : "Log in to Pixiv";
     $("#pixiv-logout").hidden = !yes;
+    for (const box of document.querySelectorAll(".api-login")) {
+      const account = reply && reply.ok ? reply[box.dataset.site] : null;
+      box.querySelector(".api-status").textContent = account ? `Saved for ${account}` : "Not saved";
+      box.querySelector(".api-remove").hidden = !account;
+    }
   } catch (err) {
     $("#pixiv-status").textContent = "Can't reach Niffler";
   }
@@ -455,6 +451,32 @@ $("#pixiv-token-go").addEventListener("click", async () => {
   loginMessage(reply.ok ? "Token saved." : reply.error, !reply.ok);
   refreshLogin();
 });
+
+// ------------------------------------------------------------ API key logins (e621, Gelbooru)
+
+for (const box of document.querySelectorAll(".api-login")) {
+  const site = box.dataset.site;
+  const say = (text, bad = false) => {
+    const m = box.querySelector(".api-msg");
+    m.textContent = text;
+    m.className = bad ? "muted api-msg bad-text" : "muted api-msg";
+  };
+  const fields = [...box.querySelectorAll("[data-field]")];
+  box.querySelector(".api-save").addEventListener("click", async () => {
+    const values = {};
+    for (const input of fields) values[input.dataset.field] = input.value.trim();
+    const reply = await send({ type: "save_api_keys", site, values }).catch((e) => ({ ok: false, error: e.message }));
+    if (reply.ok) for (const input of fields) input.value = ""; // the key is never shown again
+    say(reply.ok ? "Saved." : reply.error, !reply.ok);
+    refreshLogin();
+  });
+  box.querySelector(".api-remove").addEventListener("click", async () => {
+    if (!confirm(`Remove the ${site} API key from Niffler?`)) return;
+    const reply = await send({ type: "clear_api_keys", site }).catch((e) => ({ ok: false, error: e.message }));
+    say(reply.ok ? "Removed." : reply.error, !reply.ok);
+    refreshLogin();
+  });
+}
 
 // -------------------------------------------------------------------- wiring
 

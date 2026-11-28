@@ -14,6 +14,72 @@ fn key_for(site: &str) -> Result<&'static str, String> {
     }
 }
 
+/// Sites that log in with an API key: the form's field names, and the gallery-dl setting each
+/// one is stored in. The first field is the account (shown back to you), the second the secret.
+/// e621 wants your user name and API key (gallery-dl calls the key "password"); Gelbooru wants
+/// your user ID and API key.
+fn api_fields(site: &str) -> Result<[(&'static str, &'static str); 2], String> {
+    match site {
+        "e621" => Ok([("username", "username"), ("api_key", "password")]),
+        "gelbooru" => Ok([("user_id", "user-id"), ("api_key", "api-key")]),
+        other => Err(format!("no API key login for '{other}'")),
+    }
+}
+
+/// Names of the sites that have an API key login.
+pub const API_SITES: [&str; 2] = ["e621", "gelbooru"];
+
+/// Checks what was typed into the form and returns (setting, value) pairs, in field order.
+pub fn check_api_values(site: &str, values: &Map<String, Value>) -> Result<Vec<(&'static str, String)>, String> {
+    let mut out = Vec::new();
+    for (field, setting) in api_fields(site)? {
+        let v = values.get(field).and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let label = field.replace('_', " ");
+        if v.is_empty() {
+            return Err(format!("Fill in the {label}."));
+        }
+        if v.len() > 200 || v.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err(format!("That doesn't look like a {label} (spaces or too long)."));
+        }
+        if field == "user_id" && !v.chars().all(|c| c.is_ascii_digit()) {
+            return Err("The Gelbooru user ID is a number (see your account's options page).".into());
+        }
+        out.push((setting, v));
+    }
+    Ok(out)
+}
+
+pub fn set_api_keys(text: &str, site: &str, values: &Map<String, Value>) -> Result<String, String> {
+    let pairs = check_api_values(site, values)?;
+    let mut root = parse(text)?;
+    let table = site_table(&mut root, site)?;
+    for (setting, v) in pairs {
+        table.insert(setting.into(), Value::String(v));
+    }
+    Ok(to_text(&root))
+}
+
+pub fn clear_api_keys(text: &str, site: &str) -> Result<String, String> {
+    let fields = api_fields(site)?;
+    let mut root = parse(text)?;
+    if let Some(table) = root.get_mut("extractor").and_then(Value::as_object_mut).and_then(|e| e.get_mut(site)).and_then(Value::as_object_mut) {
+        for (_, setting) in fields {
+            table.remove(setting);
+        }
+    }
+    Ok(to_text(&root))
+}
+
+/// The account of a saved API key login (user name / user ID), or None when the login is not
+/// complete. The key itself is never handed back.
+pub fn api_account(text: &str, site: &str) -> Option<String> {
+    let [(_, account), (_, secret)] = api_fields(site).ok()?;
+    let v: Value = serde_json::from_str(text).ok()?;
+    let get = |k: &str| v["extractor"][site][k].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    get(secret)?;
+    get(account)
+}
+
 /// A Pixiv refresh token is one long URL-safe word. Anything else is a paste mistake.
 pub fn check_token(token: &str) -> Result<(), String> {
     let t = token.trim();
@@ -109,6 +175,18 @@ pub fn logged_in(site: &str) -> bool {
     has_token(&read_conf(), site)
 }
 
+pub fn save_api_keys(site: &str, values: &Map<String, Value>) -> Result<(), String> {
+    write_conf(&set_api_keys(&read_conf(), site, values)?)
+}
+
+pub fn remove_api_keys(site: &str) -> Result<(), String> {
+    write_conf(&clear_api_keys(&read_conf(), site)?)
+}
+
+pub fn api_account_of(site: &str) -> Option<String> {
+    api_account(&read_conf(), site)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,6 +246,46 @@ mod tests {
         assert!(err.contains("left untouched"));
         assert!(clear_token("[1, 2]", "pixiv").unwrap_err().contains("one JSON object"));
         assert!(set_token("{\"extractor\": 3}", "pixiv", TOKEN).is_err());
+    }
+
+    fn vals(a: &str, k: &str) -> Map<String, Value> {
+        let mut m = Map::new();
+        m.insert(if a.chars().all(|c| c.is_ascii_digit()) { "user_id" } else { "username" }.into(), json!(a));
+        m.insert("api_key".into(), json!(k));
+        m
+    }
+
+    #[test]
+    fn e621_and_gelbooru_keys_go_to_the_settings_gallery_dl_reads() {
+        let out = set_api_keys("{\"extractor\": {\"e621\": {\"sleep\": 2}}}", "e621", &vals("someone", "KEY123")).unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["extractor"]["e621"]["username"], "someone");
+        assert_eq!(v["extractor"]["e621"]["password"], "KEY123", "gallery-dl calls the e621 API key 'password'");
+        assert_eq!(v["extractor"]["e621"]["sleep"], 2, "other settings are kept");
+        let out = set_api_keys(&out, "gelbooru", &vals("12345", "abcdef")).unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["extractor"]["gelbooru"]["user-id"], "12345");
+        assert_eq!(v["extractor"]["gelbooru"]["api-key"], "abcdef");
+        assert_eq!(api_account(&out, "e621").as_deref(), Some("someone"));
+        assert_eq!(api_account(&out, "gelbooru").as_deref(), Some("12345"));
+    }
+
+    #[test]
+    fn api_keys_are_checked_and_removed_cleanly() {
+        assert!(set_api_keys("", "e621", &vals("someone", "")).unwrap_err().contains("api key"));
+        assert!(set_api_keys("", "e621", &vals("some one", "K")).is_err());
+        let mut bad_id = Map::new();
+        bad_id.insert("user_id".into(), json!("abc"));
+        bad_id.insert("api_key".into(), json!("K"));
+        assert!(set_api_keys("", "gelbooru", &bad_id).unwrap_err().contains("number"));
+        assert!(set_api_keys("", "twitter", &vals("a", "b")).unwrap_err().contains("no API key login"));
+        let out = set_api_keys("{\"extractor\": {\"e621\": {\"sleep\": 2}}}", "e621", &vals("someone", "K")).unwrap();
+        let out = clear_api_keys(&out, "e621").unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(api_account(&out, "e621"), None);
+        assert_eq!(v["extractor"]["e621"]["sleep"], 2);
+        assert!(v["extractor"]["e621"].get("password").is_none());
+        assert!(set_api_keys("{ not json", "e621", &vals("a", "b")).unwrap_err().contains("left untouched"));
     }
 
     #[test]

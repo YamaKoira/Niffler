@@ -5,7 +5,7 @@ Right-click anything shiny and Niffler collects the whole gallery with
 a Firefox add-on plus a small Rust program (`niffler`) that Firefox starts through native messaging.
 Windows and Arch Linux. Firefox only for now.
 
-Version 0.4.0: right-click download (a submenu on Pixiv), Pixiv downloads staged in a hidden folder, a live count, a settings page with general settings and per-site rules, and Pixiv support (login and ugoira as video or GIF).
+Version 0.5.0: right-click download (a submenu on Pixiv), Pixiv downloads staged in a hidden folder, a live count, a settings page with general settings and per-site rules, and Pixiv support (login and ugoira as video or GIF).
 
 ## What it does
 
@@ -20,8 +20,11 @@ Version 0.4.0: right-click download (a submenu on Pixiv), Pixiv downloads staged
 - **A live count.** The popup shows `30 so far...` (and `(4 skipped)` for files you already had) and
   keeps counting while gallery-dl works. gallery-dl does not know a gallery's size in advance, so there
   is no "N of M".
-- **Skips what you already have.** gallery-dl's download archive is on by default, so running the same
-  gallery again only fetches what is new. It is kept in `data/archive.sqlite3`.
+- **Skips what you already have, by looking at the folder.** There is no list of past downloads: a file that is
+  already in the download folder is skipped, and one you deleted is simply downloaded again. So you can
+  download a Pixiv ugoira as a GIF, change your mind, and download it as a video too: both files end up side by
+  side. (Pixiv goes through the staging folder below, so Pixiv files are fetched first and a copy you already had is
+  dropped when they are moved into place.)
 - **Toolbar icon states.** idle (grey), active (orange), done (green), error (red).
 - **Cancel** stops gallery-dl and everything it started. **Folder** shows the last saved file in its folder.
 - Downloads keep running if you close Firefox.
@@ -40,7 +43,6 @@ You can still edit the file by hand ("Open settings file").
 | --- | --- |
 | Download folder (`default_dir`) | where downloads go; gallery-dl adds its own sub-folders (site, artist, ...) below it |
 | Flags (`extra_args`) | gallery-dl options for every download. Toggles for the common ones (cookies from your browser, waiting between files or requests, ZIP/CBZ packing, metadata and tags); anything else goes in *Custom flags* and is kept as written |
-| Skip files downloaded before (`use_archive`) | gallery-dl remembers what it fetched, so running a gallery again only gets what is new |
 | Pixiv ugoira (`ugoira`, `ugoira_video`) | what a plain Download does with an ugoira: make a video (`mp4` or `webm`), make a GIF, or keep the frames as a ZIP |
 | ffmpeg folder (`ffmpeg_dir`) | where ffmpeg is (under Advanced); `bin` next to Niffler on Windows, empty = look on PATH on Linux |
 | No sub-folders (`flat_folders`) | every file goes directly into the folder (uses gallery-dl's `-D` instead of `-d`) |
@@ -49,7 +51,7 @@ You can still edit the file by hand ("Open settings file").
 
 **Sites.** Add rules that match a link by pattern (`*` = anything, `?` = one character, matched against the whole
 link, e.g. `*pixiv.net*`). The first matching rule wins. A rule can set its own folder, flags (added on top of the
-default flags, or on their own), file names, sub-folders and archive behaviour; everything it leaves alone follows the
+default flags, or on their own), file names and sub-folders; everything it leaves alone follows the
 general setting (including the ugoira choice). *Try a link* shows which rule a link would use, including your unsaved changes.
 
 Niffler runs gallery-dl with `--config-ignore` and reads **only its own** `gallery-dl.conf`, which sits next
@@ -57,6 +59,13 @@ to `settings.toml`. Your own gallery-dl configuration is never touched. Site log
 *Cookies from browser* for a quick login.
 
 Windows: `%APPDATA%\Niffler\`. Linux: `~/.config/niffler/`.
+
+## e621 and Gelbooru
+
+In the settings page, under **API keys**, enter your e621 user name and API key, or your Gelbooru user ID and API key,
+and press *Save*. They go into Niffler's own `gallery-dl.conf` (`extractor.e621.username` / `password`, and
+`extractor.gelbooru.user-id` / `api-key`), and the key is never shown again. *Remove* deletes them. A leftover
+`use_archive` line in an older `settings.toml` is ignored.
 
 ## Pixiv
 
@@ -122,7 +131,7 @@ niffler version          release or dev build
 - `node tests/flags.test.js` tests the flag toggles and the pattern matcher the settings page uses.
 - `node tests/pixiv-login.test.js` tests the login flow in the add-on with a fake browser and a fake core.
 
-Beyond that, counting, the archive, cancel, site rules, ugoira conversion (a fake Pixiv ugoira through real gallery-dl and ffmpeg), the
+Beyond that, counting, cancel, site rules, ugoira conversion (a fake Pixiv ugoira through real gallery-dl and ffmpeg), the
 Pixiv login helper (against a faithful fake of `oauth:pixiv`, and against the real gallery-dl as far as the network allows), the settings
 page (in jsdom, against the real core), the submenu, the Firefox message protocol and the Linux scripts were exercised on Linux.
 Not run yet: a real Pixiv login or download, the Windows scripts, the folder dialog, and the add-on inside a real Firefox.

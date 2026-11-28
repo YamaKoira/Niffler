@@ -18,8 +18,6 @@ pub struct General {
     pub filename: String,
     /// true = no sub-folders: every file goes directly into the download folder.
     pub flat_folders: bool,
-    /// Remember what was downloaded, so the next run of the same gallery only fetches what is new.
-    pub use_archive: bool,
     /// What a plain "Download" does with a Pixiv ugoira (animation): "video", "gif" or "zip" (keep the frames).
     pub ugoira: String,
     /// Which video format "video" means: "mp4" or "webm".
@@ -36,7 +34,6 @@ impl Default for General {
             extra_args: String::new(),
             filename: String::new(),
             flat_folders: false,
-            use_archive: true,
             ugoira: "video".into(),
             ugoira_video: "mp4".into(),
             ffmpeg_dir: paths::FFMPEG_DIR_SETTING.into(),
@@ -58,7 +55,6 @@ pub struct Site {
     pub filename: String,
     /// None = follow the general setting; Some(true/false) = this site decides.
     pub flat_folders: Option<bool>,
-    pub use_archive: Option<bool>,
     /// Empty = follow the general setting; otherwise "video", "gif" or "zip".
     pub ugoira: String,
 }
@@ -72,7 +68,6 @@ impl Default for Site {
             inherit_args: true,
             filename: String::new(),
             flat_folders: None,
-            use_archive: None,
             ugoira: String::new(),
         }
     }
@@ -90,7 +85,6 @@ pub struct Settings {
 pub struct Resolved {
     pub dir: String,
     pub flat: bool,
-    pub archive: bool,
     pub filename: String,
     pub args: Vec<String>,
     pub matched: Option<String>,
@@ -133,7 +127,7 @@ impl Settings {
         toml::from_str(&text).map_err(|e| e.to_string())
     }
 
-    /// Everything that applies to one link: folder, flags, file names, archive.
+    /// Everything that applies to one link: folder, flags, file names.
     pub fn resolve(&self, url: &str) -> Resolved {
         let g = &self.general;
         let lower = url.to_lowercase();
@@ -150,7 +144,6 @@ impl Settings {
                 Resolved {
                     dir: expand_dir(dir),
                     flat: site.flat_folders.unwrap_or(g.flat_folders),
-                    archive: site.use_archive.unwrap_or(g.use_archive),
                     filename: filename.trim().to_string(),
                     args,
                     matched: Some(pattern.clone()),
@@ -161,7 +154,6 @@ impl Settings {
             None => Resolved {
                 dir: expand_dir(&g.default_dir),
                 flat: g.flat_folders,
-                archive: g.use_archive,
                 filename: g.filename.trim().to_string(),
                 args: split_args(&g.extra_args),
                 matched: None,
@@ -340,9 +332,6 @@ pub fn apply(current: &str, new: &Settings) -> Result<String, String> {
     if general.contains_key("flat_folders") || g.flat_folders != d.flat_folders {
         set_bool(general, "flat_folders", g.flat_folders);
     }
-    if general.contains_key("use_archive") || g.use_archive != d.use_archive {
-        set_bool(general, "use_archive", g.use_archive);
-    }
     if general.contains_key("ugoira") || g.ugoira != d.ugoira {
         set_str(general, "ugoira", &g.ugoira);
     }
@@ -386,7 +375,7 @@ pub fn apply(current: &str, new: &Settings) -> Result<String, String> {
             set_or_remove(t, "args", &site.args);
             set_or_remove(t, "filename", &site.filename);
             set_or_remove(t, "ugoira", &site.ugoira);
-            for (key, choice) in [("flat_folders", site.flat_folders), ("use_archive", site.use_archive)] {
+            for (key, choice) in [("flat_folders", site.flat_folders)] {
                 match choice {
                     None => {
                         t.remove(key); // absent = follow the general setting
@@ -446,7 +435,6 @@ default_dir = '{downloads}'
 extra_args = ""             # extra gallery-dl options for every download, e.g. "--sleep 1"
 # filename = ""             # gallery-dl file name format, e.g. "{{id}}_{{num}}.{{extension}}" (empty = gallery-dl's default)
 # flat_folders = false      # true = no sub-folders: everything goes directly into the download folder
-use_archive = true          # true = remember what was downloaded, so re-running a gallery only fetches what is new
 # ugoira = "video"          # what a plain Download does with a Pixiv ugoira (animation): "video", "gif" or "zip" (keep the frames)
 # ugoira_video = "mp4"      # which video format "video" means: "mp4" or "webm"
 # ffmpeg_dir = '{ffmpeg_dir}'   # where ffmpeg is, for ugoira: relative to the Niffler folder; empty = look on PATH
@@ -482,7 +470,6 @@ mod tests {
     fn the_starter_file_loads_and_says_what_the_defaults_say() {
         let s: Settings = toml::from_str(&starter_file()).unwrap();
         assert_eq!(s, Settings::default());
-        assert!(s.general.use_archive);
         assert_eq!(s.general.extra_args, "");
         assert!(s.site.is_empty(), "the example rule is commented out");
     }
@@ -491,7 +478,6 @@ mod tests {
     fn missing_keys_fall_back_to_the_defaults() {
         let s: Settings = toml::from_str("[general]\ndefault_dir = \"D\"\n").unwrap();
         assert_eq!(s.general.default_dir, "D");
-        assert!(s.general.use_archive);
         let empty: Settings = toml::from_str("").unwrap();
         assert_eq!(empty, Settings::default());
     }
@@ -540,7 +526,6 @@ mod tests {
         first.dir = "%NIFFLER_TEST_PICS%/Pixiv".into();
         first.args = "--cookies-from-browser firefox".into();
         first.flat_folders = Some(true);
-        first.use_archive = Some(false);
         let mut second = site(&["*pixiv*"]);
         second.dir = "/never".into();
         s.site = vec![first, second];
@@ -549,7 +534,6 @@ mod tests {
         assert_eq!(r.dir, "/home/p/Pixiv");
         assert_eq!(r.args, ["--sleep", "1", "--cookies-from-browser", "firefox"], "default flags come first");
         assert!(r.flat);
-        assert!(!r.archive);
         assert_eq!(r.filename, "{id}.{extension}", "no site filename: follows the general one");
         assert_eq!(r.matched.as_deref(), Some("*pixiv.net*"));
 
@@ -557,7 +541,6 @@ mod tests {
         assert_eq!(other.dir, "/dl");
         assert_eq!(other.args, ["--sleep", "1"]);
         assert!(!other.flat);
-        assert!(other.archive);
         assert_eq!(other.matched, None);
     }
 
@@ -629,7 +612,7 @@ mod tests {
 gallery_dl = 'gallery-dl'   # from pacman
 default_dir = '/dl'
 extra_args = ""
-use_archive = true  # keep this on
+filename = "{id}.{extension}"  # keep this
 
 # Site rules
 [[site]]
@@ -647,13 +630,13 @@ dir = '/a'
     fn saving_a_change_keeps_comments_and_other_lines() {
         let mut s: Settings = toml::from_str(HAND_WRITTEN).unwrap();
         s.general.default_dir = "/new".into();
-        s.general.use_archive = false;
-        s.site[0].use_archive = Some(true);
+        s.general.filename = "{num}.{extension}".into();
+        s.site[0].ugoira = "gif".into();
         let out = apply(HAND_WRITTEN, &s).unwrap();
         assert!(out.contains("# my own notes"));
         assert!(out.contains("gallery_dl = 'gallery-dl'   # from pacman"), "untouched lines stay exactly as written");
         assert!(out.contains("default_dir = \"/new\""));
-        assert!(out.contains("use_archive = false  # keep this on"), "a trailing comment survives a change");
+        assert!(out.contains("filename = \"{num}.{extension}\"  # keep this"), "a trailing comment survives a change");
         assert!(out.contains("# Site rules"));
         assert!(out.contains("patterns = [\"*a.test*\"]  # first"));
         let back: Settings = toml::from_str(&out).unwrap();
@@ -699,7 +682,7 @@ dir = '/a'
         s.general.gallery_dl = "gallery-dl".into();
         s.general.default_dir = "D".into();
         let out = apply(bare, &s).unwrap();
-        assert!(!out.contains("filename") && !out.contains("flat_folders") && !out.contains("use_archive"));
+        assert!(!out.contains("filename") && !out.contains("flat_folders") );
         s.general.flat_folders = true;
         assert!(apply(bare, &s).unwrap().contains("flat_folders = true"));
     }
