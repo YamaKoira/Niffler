@@ -82,7 +82,7 @@
 
     <section class="card" id="api-logins">
       <h2>API keys</h2>
-      <p class="muted">e621 and Gelbooru need an API key for some downloads (and for anything on your blacklist or behind a login). The key is kept in Niffler's own <code>gallery-dl.conf</code> and is never shown again after you save it.</p>
+      <p class="muted">e621, Gelbooru and rule34.xxx need an API key for some downloads (and for anything on your blacklist or behind a login). The key is kept in Niffler's own <code>gallery-dl.conf</code> and is never shown again after you save it.</p>
       <div class="api-login" data-site="e621">
         <div class="field">
           <span class="label">e621</span>
@@ -100,6 +100,17 @@
           <span class="inline-fields"><span class="muted api-status">...</span><button class="btn api-remove" type="button" hidden>Remove</button></span>
         </div>
         <label class="field"><span class="label">User ID</span><input data-field="user_id" type="text" inputmode="numeric" spellcheck="false" autocomplete="off" placeholder="The number on Gelbooru's account options page"></label>
+        <label class="field"><span class="label">API key</span>
+          <span class="with-button"><input data-field="api_key" type="password" spellcheck="false" autocomplete="off" placeholder="On the same options page, under API Access Credentials"><button class="btn api-save" type="button">Save</button></span>
+        </label>
+        <div class="muted api-msg"></div>
+      </div>
+      <div class="api-login" data-site="rule34">
+        <div class="field">
+          <span class="label">rule34.xxx</span>
+          <span class="inline-fields"><span class="muted api-status">...</span><button class="btn api-remove" type="button" hidden>Remove</button></span>
+        </div>
+        <label class="field"><span class="label">User ID</span><input data-field="user_id" type="text" inputmode="numeric" spellcheck="false" autocomplete="off" placeholder="The number on rule34.xxx's account options page"></label>
         <label class="field"><span class="label">API key</span>
           <span class="with-button"><input data-field="api_key" type="password" spellcheck="false" autocomplete="off" placeholder="On the same options page, under API Access Credentials"><button class="btn api-save" type="button">Save</button></span>
         </label>

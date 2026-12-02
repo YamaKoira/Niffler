@@ -5,7 +5,7 @@ Right-click anything shiny and Niffler collects the whole gallery with
 a Firefox add-on plus a small Rust program (`niffler`) that Firefox starts through native messaging.
 Windows and Arch Linux. Firefox only for now.
 
-Version 0.5.1: right-click download (a submenu on Pixiv), a live count, a settings page with general settings and per-site rules, and Pixiv support (login and ugoira as video or GIF).
+Version 0.5.2: right-click download (a submenu on Pixiv), a live count, a settings page with general settings and per-site rules, and Pixiv support (login and ugoira as video or GIF).
 
 ## What it does
 
@@ -59,11 +59,12 @@ to `settings.toml`. Your own gallery-dl configuration is never touched. Site log
 
 Windows: `%APPDATA%\Niffler\`. Linux: `~/.config/niffler/`.
 
-## e621 and Gelbooru
+## e621, Gelbooru and rule34.xxx
 
-In the settings page, under **API keys**, enter your e621 user name and API key, or your Gelbooru user ID and API key,
-and press *Save*. They go into Niffler's own `gallery-dl.conf` (`extractor.e621.username` / `password`, and
-`extractor.gelbooru.user-id` / `api-key`), and the key is never shown again. *Remove* deletes them. A leftover
+In the settings page, under **API keys**, enter your e621 user name and API key, or your Gelbooru or rule34.xxx user ID and API key
+(both are on the site's account options page, under API Access Credentials), and press *Save*. They go into
+Niffler's own `gallery-dl.conf` (`extractor.e621.username` / `password`, and `extractor.gelbooru.user-id` /
+`api-key` and `extractor.rule34.user-id` / `api-key`), and the key is never shown again. *Remove* deletes them. A leftover
 `use_archive` line in an older `settings.toml` is ignored.
 
 ## Pixiv

@@ -16,18 +16,18 @@ fn key_for(site: &str) -> Result<&'static str, String> {
 
 /// Sites that log in with an API key: the form's field names, and the gallery-dl setting each
 /// one is stored in. The first field is the account (shown back to you), the second the secret.
-/// e621 wants your user name and API key (gallery-dl calls the key "password"); Gelbooru wants
-/// your user ID and API key.
+/// e621 wants your user name and API key (gallery-dl calls the key "password"); Gelbooru and
+/// rule34.xxx want your user ID and API key.
 fn api_fields(site: &str) -> Result<[(&'static str, &'static str); 2], String> {
     match site {
         "e621" => Ok([("username", "username"), ("api_key", "password")]),
-        "gelbooru" => Ok([("user_id", "user-id"), ("api_key", "api-key")]),
+        "gelbooru" | "rule34" => Ok([("user_id", "user-id"), ("api_key", "api-key")]),
         other => Err(format!("no API key login for '{other}'")),
     }
 }
 
 /// Names of the sites that have an API key login.
-pub const API_SITES: [&str; 2] = ["e621", "gelbooru"];
+pub const API_SITES: [&str; 3] = ["e621", "gelbooru", "rule34"];
 
 /// Checks what was typed into the form and returns (setting, value) pairs, in field order.
 pub fn check_api_values(site: &str, values: &Map<String, Value>) -> Result<Vec<(&'static str, String)>, String> {
@@ -42,7 +42,8 @@ pub fn check_api_values(site: &str, values: &Map<String, Value>) -> Result<Vec<(
             return Err(format!("That doesn't look like a {label} (spaces or too long)."));
         }
         if field == "user_id" && !v.chars().all(|c| c.is_ascii_digit()) {
-            return Err("The Gelbooru user ID is a number (see your account's options page).".into());
+            let name = if site == "rule34" { "rule34.xxx" } else { "Gelbooru" };
+            return Err(format!("The {name} user ID is a number (see your account's options page)."));
         }
         out.push((setting, v));
     }
@@ -268,6 +269,26 @@ mod tests {
         assert_eq!(v["extractor"]["gelbooru"]["api-key"], "abcdef");
         assert_eq!(api_account(&out, "e621").as_deref(), Some("someone"));
         assert_eq!(api_account(&out, "gelbooru").as_deref(), Some("12345"));
+    }
+
+    #[test]
+    fn rule34_keys_go_to_the_settings_gallery_dl_reads() {
+        let out = set_api_keys("{\"extractor\": {\"rule34\": {\"sleep\": 2}}}", "rule34", &vals("67890", "r34key")).unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["extractor"]["rule34"]["user-id"], "67890");
+        assert_eq!(v["extractor"]["rule34"]["api-key"], "r34key");
+        assert_eq!(v["extractor"]["rule34"]["sleep"], 2, "other settings are kept");
+        assert!(v["extractor"].get("gelbooru").is_none(), "Gelbooru's login is a separate entry");
+        assert_eq!(api_account(&out, "rule34").as_deref(), Some("67890"));
+        let mut bad_id = Map::new();
+        bad_id.insert("user_id".into(), json!("abc"));
+        bad_id.insert("api_key".into(), json!("K"));
+        assert!(set_api_keys("", "rule34", &bad_id).unwrap_err().contains("rule34.xxx user ID is a number"));
+        let out = clear_api_keys(&out, "rule34").unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(api_account(&out, "rule34"), None);
+        assert_eq!(v["extractor"]["rule34"]["sleep"], 2);
+        assert!(v["extractor"]["rule34"].get("api-key").is_none());
     }
 
     #[test]

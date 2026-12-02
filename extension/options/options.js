@@ -452,7 +452,7 @@ $("#pixiv-token-go").addEventListener("click", async () => {
   refreshLogin();
 });
 
-// ------------------------------------------------------------ API key logins (e621, Gelbooru)
+// ------------------------------------------------------------ API key logins (e621, Gelbooru, rule34.xxx)
 
 for (const box of document.querySelectorAll(".api-login")) {
   const site = box.dataset.site;

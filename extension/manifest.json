@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Niffler",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Right-click anything shiny and Niffler collects the whole gallery, using gallery-dl.",
   "icons": { "96": "icon.png" },
   "permissions": ["contextMenus", "nativeMessaging", "webRequest", "webRequestBlocking", "https://app-api.pixiv.net/*"],
