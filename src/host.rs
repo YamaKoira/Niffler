@@ -7,8 +7,16 @@ use serde_json::{json, Value};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-/// `only_list`: started by Yarn, which may only read the download list.
-pub fn run(only_list: bool) {
+/// Started by Yarn (Yile's add-on): it may list, open, reveal, cancel and clear downloads, nothing else, and
+/// "reveal" always uses Yile.
+static FROM_YARN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn from_yarn() -> bool {
+    FROM_YARN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn run(yarn: bool) {
+    FROM_YARN.store(yarn, std::sync::atomic::Ordering::Relaxed);
     let mut stdin = io::stdin().lock();
     let mut stdout = io::stdout().lock();
     loop {
@@ -22,7 +30,9 @@ pub fn run(only_list: bool) {
             break;
         }
         let reply = match serde_json::from_slice::<Value>(&msg) {
-            Ok(v) if only_list && !matches!(v["type"].as_str(), Some("ping" | "jobs")) => json!({"ok": false, "error": "Yarn may only read the download list"}),
+            Ok(v) if yarn && !matches!(v["type"].as_str(), Some("ping" | "jobs" | "open" | "reveal" | "kill" | "clear")) => {
+                json!({"ok": false, "error": "Yarn may only list, open, show, cancel and clear downloads"})
+            }
             Ok(v) => handle(&v),
             Err(e) => json!({"ok": false, "error": format!("bad message: {e}")}),
         };
@@ -186,7 +196,7 @@ fn reveal_job(id: u32) -> Value {
             json!({"ok": false, "error": e})
         }
         Ok((path, is_file)) => {
-            let wanted = Settings::load().map(|s| s.general.use_yile).unwrap_or(false);
+            let wanted = from_yarn() || Settings::load().map(|s| s.general.use_yile).unwrap_or(false);
             let result = match crate::yile::find().filter(|_| wanted) {
                 Some(yile) => shell::show_in_yile(&yile, &path),
                 None if is_file => shell::reveal(&path),
