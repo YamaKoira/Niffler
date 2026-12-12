@@ -82,7 +82,7 @@ cat > "$HOME/.mozilla/native-messaging-hosts/$HOST_NAME.json" <<JSON
   "description": "Niffler native host",
   "path": "$json_path",
   "type": "stdio",
-  "allowed_extensions": ["$EXT_ID"]
+  "allowed_extensions": ["$EXT_ID", "yarn@yile-yamakoira"]
 }
 JSON
 

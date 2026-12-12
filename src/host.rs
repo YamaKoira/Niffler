@@ -7,7 +7,8 @@ use serde_json::{json, Value};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-pub fn run() {
+/// `only_list`: started by Yarn, which may only read the download list.
+pub fn run(only_list: bool) {
     let mut stdin = io::stdin().lock();
     let mut stdout = io::stdout().lock();
     loop {
@@ -21,6 +22,7 @@ pub fn run() {
             break;
         }
         let reply = match serde_json::from_slice::<Value>(&msg) {
+            Ok(v) if only_list && !matches!(v["type"].as_str(), Some("ping" | "jobs")) => json!({"ok": false, "error": "Yarn may only read the download list"}),
             Ok(v) => handle(&v),
             Err(e) => json!({"ok": false, "error": format!("bad message: {e}")}),
         };

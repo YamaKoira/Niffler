@@ -42,13 +42,22 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Which add-ons may start Niffler is decided by Firefox, from the allowed_extensions in
 /// the host's manifest file.
 fn is_host_launch(args: &[String]) -> bool {
-    args.iter().any(|a| a == EXTENSION_ID)
+    args.iter().any(|a| a == EXTENSION_ID || a == YARN_ID)
+}
+
+/// Yarn (Yile's Firefox add-on) may start us too, only to read the download list ("ping", "jobs") for its own
+/// popup. The installer lists it in allowed_extensions; everything else it asks is refused (see host::run).
+const YARN_ID: &str = "yarn@yile-yamakoira";
+
+fn started_by_yarn(args: &[String]) -> bool {
+    args.iter().any(|a| a == YARN_ID)
 }
 
 fn main() -> ExitCode {
     // Firefox launches native hosts as: niffler <manifest path> <extension id>
-    if is_host_launch(&env::args().collect::<Vec<_>>()) {
-        host::run();
+    let launch_args: Vec<String> = env::args().collect();
+    if is_host_launch(&launch_args) {
+        host::run(started_by_yarn(&launch_args));
         return ExitCode::SUCCESS;
     }
 
@@ -199,5 +208,20 @@ mod tests {
         assert!(!super::is_host_launch(&a(&["niffler"])));
         assert!(!super::is_host_launch(&a(&["niffler", "download", "https://x.test/v"])));
         assert!(!super::is_host_launch(&a(&["niffler", "version"])));
+    }
+}
+
+#[cfg(test)]
+mod yarn_tests {
+    fn a(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn yarn_may_start_the_host_but_only_as_yarn() {
+        let args = a(&["x", "/x/host.json", super::YARN_ID]);
+        assert!(super::is_host_launch(&args));
+        assert!(super::started_by_yarn(&args));
+        assert!(!super::started_by_yarn(&a(&["x", "/x/host.json", super::EXTENSION_ID])));
     }
 }
