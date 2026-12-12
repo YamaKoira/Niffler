@@ -31,6 +31,8 @@ pub struct Job {
     pub skipped: u32,
     /// The last file that was saved ("" if none yet).
     pub last: String,
+    /// What "Open" opens: the first file saved, or, if every file was skipped (you had them all), the first of those.
+    pub first: String,
     pub error: String,
     /// A friendly remark on a finished download (nothing new, nothing found).
     pub note: String,
@@ -366,6 +368,7 @@ struct Attempt {
     saved: u32,
     skipped: u32,
     last: String,
+    first: String,
 }
 
 /// Runs one queued job to the end. `verbose` prints the count to the terminal.
@@ -412,7 +415,7 @@ pub fn run(id: u32, verbose: bool) -> Result<(), String> {
         cmd.process_group(0); // its own group, so Cancel can stop everything it started
     }
 
-    let Attempt { success, code, err_lines, saved, skipped, last } = execute(id, cmd, &tool, verbose)?;
+    let Attempt { success, code, err_lines, saved, skipped, last, first } = execute(id, cmd, &tool, verbose)?;
 
     let error = {
         let base = explain_error(&err_lines, code);
@@ -421,6 +424,9 @@ pub fn run(id: u32, verbose: bool) -> Result<(), String> {
     update(id, |j| {
         j.saved = saved;
         j.skipped = skipped;
+        if !first.is_empty() {
+            j.first = first;
+        }
         if !last.is_empty() {
             j.last = last;
         }
@@ -481,14 +487,24 @@ fn execute(id: u32, mut cmd: Command, tool: &Path, verbose: bool) -> Result<Atte
     let stdout = child.stdout.take().expect("stdout is piped");
     let (mut saved, mut skipped) = (0u32, 0u32);
     let mut last = String::new();
+    // first saved file, first skipped file
+    let (mut first_saved, mut first_skipped) = (String::new(), String::new());
     let mut last_write = Instant::now() - Duration::from_secs(5);
     read_lines(stdout, |line| {
         match parse_line(line) {
             Line::Saved(path) => {
                 saved += 1;
+                if first_saved.is_empty() {
+                    first_saved = path.clone();
+                }
                 last = path;
             }
-            Line::Skipped(_) => skipped += 1,
+            Line::Skipped(path) => {
+                skipped += 1;
+                if first_skipped.is_empty() {
+                    first_skipped = path;
+                }
+            }
             Line::Other => return,
         }
         let text = running_text(saved, skipped);
@@ -496,14 +512,16 @@ fn execute(id: u32, mut cmd: Command, tool: &Path, verbose: bool) -> Result<Atte
             print!("\r{text:<60}");
             let _ = std::io::stdout().flush();
         }
-        // at most one history write a second, but the very first file shows up at once
-        if saved + skipped == 1 || last_write.elapsed() >= Duration::from_secs(1) {
+        // at most one history write a second, but the very first file (and the first new one) shows up at once
+        if saved + skipped == 1 || saved == 1 || last_write.elapsed() >= Duration::from_secs(1) {
             last_write = Instant::now();
             let (s, k, l) = (saved, skipped, last.clone());
+            let f = first_file(&first_saved, &first_skipped);
             update(id, |j| {
                 j.saved = s;
                 j.skipped = k;
                 j.last = l;
+                j.first = f;
                 j.progress = text;
             });
         }
@@ -521,7 +539,13 @@ fn execute(id: u32, mut cmd: Command, tool: &Path, verbose: bool) -> Result<Atte
         saved,
         skipped,
         last,
+        first: first_file(&first_saved, &first_skipped),
     })
+}
+
+/// The first new file, or the first skipped one if nothing new was saved.
+pub fn first_file(first_saved: &str, first_skipped: &str) -> String {
+    if first_saved.is_empty() { first_skipped } else { first_saved }.to_string()
 }
 
 #[cfg(test)]
@@ -535,6 +559,13 @@ mod tests {
         assert_eq!(parse_line(r"C:\dl\x y\a.jpg  "), Line::Saved(r"C:\dl\x y\a.jpg".into()));
         assert_eq!(parse_line(""), Line::Other);
         assert_eq!(parse_line("   "), Line::Other);
+    }
+
+    #[test]
+    fn open_takes_the_first_new_file_or_else_the_first_skipped_one() {
+        assert_eq!(first_file("/dl/new.png", "/dl/had.png"), "/dl/new.png");
+        assert_eq!(first_file("", "/dl/had.png"), "/dl/had.png", "everything skipped: still something to open");
+        assert_eq!(first_file("", ""), "");
     }
 
     #[test]

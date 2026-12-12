@@ -10,6 +10,7 @@ mod pixiv_login;
 mod settings;
 mod shell;
 mod tools;
+mod yile;
 
 use settings::Settings;
 use std::env;

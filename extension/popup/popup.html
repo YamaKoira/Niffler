@@ -5,20 +5,31 @@
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <div class="tabs">
+  <nav class="tabs">
     <button class="tab active" data-tab="downloads">Downloads</button>
     <button class="tab" data-tab="status">Status</button>
-  </div>
+    <button class="tab" data-tab="settings">Settings</button>
+  </nav>
   <div id="msg" hidden></div>
 
-  <section id="tab-downloads">
+  <section id="downloads">
+    <div id="offline" class="notice bad" hidden></div>
     <div id="list"></div>
-    <div class="actions"><button class="btn wide" id="clear" hidden>Clear finished</button></div>
+    <button id="clear" class="btn danger wide" disabled>Clear Downloads</button>
   </section>
 
-  <section id="tab-status" hidden>
-    <div class="panel" id="status"></div>
-    <div class="actions"><button class="btn wide" id="settings">Settings...</button><button class="btn wide" id="open-settings">Open settings file</button></div>
+  <section id="status" hidden>
+    <div class="panel">
+      <div class="kv"><span class="k">Add-on</span><span class="v" id="st-addon">-</span></div>
+      <div class="kv"><span class="k">Core</span><span class="v"><span id="dot" class="dot"></span><span id="st-core">checking...</span></span></div>
+      <div class="kv"><span class="k">gallery-dl</span><span class="v" id="st-gdl">checking...</span></div>
+      <div class="kv"><span class="k">ffmpeg</span><span class="v" id="st-ffmpeg">checking...</span></div>
+      <div class="kv"><span class="k">Yile</span><span class="v" id="st-yile">checking...</span></div>
+      <div class="kv"><span class="k">Settings file</span><span class="v path" id="st-settings">-</span></div>
+    </div>
+    <div class="actions bottom">
+      <button id="open-settings" class="btn">Open settings file</button>
+    </div>
   </section>
 
   <script src="../config.js"></script>

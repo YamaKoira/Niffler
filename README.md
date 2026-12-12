@@ -5,7 +5,7 @@ Right-click anything shiny and Niffler collects the whole gallery with
 a Firefox add-on plus a small Rust program (`niffler`) that Firefox starts through native messaging.
 Windows and Arch Linux. Firefox only for now.
 
-Version 0.5.2: right-click download (a submenu on Pixiv), a live count, a settings page with general settings and per-site rules, and Pixiv support (login and ugoira as video or GIF).
+Version 0.5.3: right-click download (a submenu on Pixiv), a live count, Open and Folder buttons, a settings page with general settings and per-site rules, and Pixiv support (login and ugoira as video or GIF).
 
 ## What it does
 
@@ -25,14 +25,21 @@ Version 0.5.2: right-click download (a submenu on Pixiv), a live count, a settin
   download a Pixiv ugoira as a GIF, change your mind, and download it as a video too: both files end up side by
   side. Everything downloads straight into the folder; there is no staging folder.
 - **Toolbar icon states.** idle (grey), active (orange), done (green), error (red).
-- **Cancel** stops gallery-dl and everything it started. **Folder** shows the last saved file in its folder.
+- **Cancel** stops gallery-dl and everything it started. **Open** opens the first file of the download with its own program
+  (the first new one; if you had them all, the first of those), so you can start browsing at once, and it works while the
+  rest is still arriving. **Folder** shows the last saved file in its folder: in Explorer, or in
+  [Yile](https://github.com/YamaKoira/Yile) if you switch that on (*Settings*, General, *Folder button*: a new tab in the Yile
+  you have open, or a new Yile window; greyed out when Yile isn't installed).
+- **Status tab**: the add-on's and the core's versions (and whether either is a dev build), gallery-dl, ffmpeg, whether Yile
+  is installed and used, and where the settings file is. The popup keeps one size whatever is open or loading, laid out
+  like Reynard's.
 - Downloads keep running if you close Firefox.
 
 Not yet: Pixiv artist pages, Chrome.
 
 ## Settings
 
-Open the settings page from the toolbar popup: *Status*, then *Settings...*. It edits `settings.toml` in place, so
+Open the settings page from the toolbar popup: the *Settings* tab. It edits `settings.toml` in place, so
 your own comments and spacing are kept, and a backup of the previous file goes to `data/settings.backup.toml`.
 You can still edit the file by hand ("Open settings file").
 
@@ -43,6 +50,7 @@ You can still edit the file by hand ("Open settings file").
 | Download folder (`default_dir`) | where downloads go; gallery-dl adds its own sub-folders (site, artist, ...) below it |
 | Flags (`extra_args`) | gallery-dl options for every download. Toggles for the common ones (cookies from your browser, waiting between files or requests, ZIP/CBZ packing, metadata and tags); anything else goes in *Custom flags* and is kept as written |
 | Pixiv ugoira (`ugoira`, `ugoira_video`) | what a plain Download does with an ugoira: make a video (`mp4` or `webm`), make a GIF, or keep the frames as a ZIP |
+| Folder button (`use_yile`) | *Show it in Yile*: Folder opens the download in [Yile](https://github.com/YamaKoira/Yile) instead of Explorer, when Yile is installed |
 | ffmpeg folder (`ffmpeg_dir`) | where ffmpeg is (under Advanced); `bin` next to Niffler on Windows, empty = look on PATH on Linux |
 | No sub-folders (`flat_folders`) | every file goes directly into the folder (uses gallery-dl's `-D` instead of `-d`) |
 | File names (`filename`) | gallery-dl's file name format, e.g. `{id}_{num}.{extension}`; empty = gallery-dl's default |

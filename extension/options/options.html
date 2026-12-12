@@ -30,6 +30,13 @@
           <label class="check" title="Ticked: every file goes directly into the download folder. Unticked: gallery-dl makes its own sub-folders (site, artist, post ...) below it."><input id="flat-folders" type="checkbox"> No sub-folders</label>
         </span>
       </div>
+      <div class="field">
+        <span class="label">Folder button</span>
+        <span class="inline-fields">
+          <label class="check" title="The popup's Folder button shows the download in Yile (a file manager) instead of the system's: in a new tab of the Yile that's already open, or a new Yile window."><input id="use-yile" type="checkbox"> Show it in Yile</label>
+          <span id="yile-note" class="muted"></span>
+        </span>
+      </div>
       <label class="field">
         <span class="label">File names</span>
         <input id="filename" type="text" spellcheck="false" placeholder="Empty = gallery-dl's own default, for example {id}_{num}.{extension}" title="gallery-dl's file name format. {id}, {num}, {title}, {filename} and {extension} are common; the available names differ by site.">

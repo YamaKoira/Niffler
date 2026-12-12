@@ -24,6 +24,8 @@ pub struct General {
     pub ugoira_video: String,
     /// The folder with ffmpeg, needed for ugoira. Relative = next to Niffler; empty = look on PATH.
     pub ffmpeg_dir: String,
+    /// "Folder" shows the file in Yile (when it's installed) instead of Explorer / the file manager.
+    pub use_yile: bool,
 }
 
 impl Default for General {
@@ -37,6 +39,7 @@ impl Default for General {
             ugoira: "video".into(),
             ugoira_video: "mp4".into(),
             ffmpeg_dir: paths::FFMPEG_DIR_SETTING.into(),
+            use_yile: false,
         }
     }
 }
@@ -341,6 +344,9 @@ pub fn apply(current: &str, new: &Settings) -> Result<String, String> {
     if general.contains_key("ffmpeg_dir") || g.ffmpeg_dir != d.ffmpeg_dir {
         set_str(general, "ffmpeg_dir", &g.ffmpeg_dir);
     }
+    if general.contains_key("use_yile") || g.use_yile != d.use_yile {
+        set_bool(general, "use_yile", g.use_yile);
+    }
 
     if new.site.is_empty() {
         doc.remove("site");
@@ -425,7 +431,7 @@ fn starter_file() -> String {
     format!(
         r#"# Niffler settings. Save the file and the next download uses it.
 # Paths use 'single quotes' so backslashes are taken literally.
-# The Niffler settings page (toolbar icon, Status, Settings) edits this file and keeps your comments.
+# The Niffler settings page (toolbar icon, Settings tab) edits this file and keeps your comments.
 
 [general]
 # Relative paths are relative to the Niffler folder; a bare name is looked up on PATH.

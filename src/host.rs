@@ -62,6 +62,10 @@ fn handle(msg: &Value) -> Value {
             Some(id) => reveal_job(id),
             None => json!({"ok": false, "error": "missing job id"}),
         },
+        Some("open") => match job_id(msg) {
+            Some(id) => open_job(id),
+            None => json!({"ok": false, "error": "missing job id"}),
+        },
         Some("open_settings") => match Settings::load() {
             Err(e) => json!({"ok": false, "error": format!("settings.toml: {e}")}),
             Ok(_) => desktop_result("open_settings", &paths::settings_path(), shell::open(&paths::settings_path())),
@@ -72,6 +76,7 @@ fn handle(msg: &Value) -> Value {
                 "settings": s,
                 "path": paths::settings_path().to_string_lossy(),
                 "downloads": paths::default_download_dir(),
+                "yile": crate::yile::find().map(|p| p.to_string_lossy().into_owned()),
             }),
             Err(e) => json!({"ok": false, "error": format!("settings.toml: {e}")}),
         },
@@ -131,8 +136,9 @@ fn handle(msg: &Value) -> Value {
             "build": if crate::DEV_BUILD { "dev" } else { "release" },
             "gallery_dl": tools::gallery_dl_version(),
             "ffmpeg": tools::ffmpeg_version(),
-            "pixiv_login": logins::logged_in("pixiv"),
             "settings_path": paths::settings_path().to_string_lossy(),
+            "yile": crate::yile::find().map(|p| p.to_string_lossy().into_owned()),
+            "use_yile": Settings::load().map(|s| s.general.use_yile).unwrap_or(false),
         }),
         _ => json!({"ok": false, "error": "unknown message type"}),
     }
@@ -178,10 +184,31 @@ fn reveal_job(id: u32) -> Value {
             json!({"ok": false, "error": e})
         }
         Ok((path, is_file)) => {
-            let result = if is_file { shell::reveal(&path) } else { shell::open(&path) };
+            let wanted = Settings::load().map(|s| s.general.use_yile).unwrap_or(false);
+            let result = match crate::yile::find().filter(|_| wanted) {
+                Some(yile) => shell::show_in_yile(&yile, &path),
+                None if is_file => shell::reveal(&path),
+                None => shell::open(&path),
+            };
             desktop_result(&format!("reveal #{id}"), &path, result)
         }
     }
+}
+
+/// "Open": the first file of the download (the first new one, or the first you already had), with its own program.
+fn open_job(id: u32) -> Value {
+    let Some(job) = jobs::get(id) else {
+        return json!({"ok": false, "error": format!("no job #{id}")});
+    };
+    let first = PathBuf::from(&job.first);
+    if job.first.is_empty() {
+        return json!({"ok": false, "error": "no file yet"});
+    }
+    if !first.is_file() {
+        paths::log(&format!("open #{id}: {} is gone", first.display()));
+        return json!({"ok": false, "error": "the file is gone (moved or deleted)"});
+    }
+    desktop_result(&format!("open #{id}"), &first, shell::open(&first))
 }
 
 /// Every attempt to open something is written to data\niffler.log, so "nothing happened" can be traced.
@@ -283,7 +310,7 @@ mod tests {
 
     #[test]
     fn job_actions_need_a_job_id() {
-        for t in ["kill", "reveal"] {
+        for t in ["kill", "reveal", "open"] {
             let r = handle(&json!({"type": t}));
             assert_eq!(r["ok"], false, "{t}");
             assert_eq!(r["error"], "missing job id", "{t}");

@@ -1,143 +1,191 @@
 "use strict";
+// Laid out like Reynard's popup: Downloads, Status, Settings (opens the settings page).
+const $ = (sel) => document.querySelector(sel);
+const send = (msg) => browser.runtime.sendNativeMessage(NATIVE_HOST, msg);
+const DEV = NATIVE_LABEL.includes("(dev)");
 
-const $ = (id) => document.getElementById(id);
-const host = (msg) => browser.runtime.sendNativeMessage(NATIVE_HOST, msg);
-
-function el(tag, cls, text) {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined) e.textContent = text;
-  return e;
+// Small DOM helper. Text always goes in as text nodes, never as HTML, because
+// URLs and error messages come from the outside world.
+function el(tag, props = {}, ...kids) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "class") node.className = v;
+    else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+    else node.setAttribute(k, v);
+  }
+  node.append(...kids.filter((x) => x !== null && x !== undefined && x !== false));
+  return node;
 }
 
-function say(text, kind) {
-  const m = $("msg");
-  if (!text) { m.hidden = true; return; }
-  m.hidden = false;
-  m.textContent = text;
-  m.className = kind || "";
+// ------------------------------------------------------------------ messages
+
+let msgTimer;
+function flash(text, bad = true) {
+  const box = $("#msg");
+  box.textContent = text;
+  box.className = bad ? "bad" : "good";
+  box.hidden = false;
+  clearTimeout(msgTimer);
+  msgTimer = setTimeout(() => (box.hidden = true), 4000);
 }
 
-function siteOf(url) {
-  try { return new URL(url).hostname.replace(/^www\./, ""); } catch (e) { return url; }
+async function act(msg, okText) {
+  try {
+    const reply = await send(msg);
+    if (!reply || !reply.ok) flash((reply && reply.error) || "No answer from Niffler");
+    else if (okText) flash(okText, false);
+  } catch (err) {
+    flash("Can't reach Niffler: " + err.message);
+  }
+  browser.runtime.sendMessage({ type: "refresh" }).catch(() => {});
+  refresh();
 }
 
-const LABEL = { queued: "Queued", running: "Running", done: "Done", error: "Error", cancelled: "Cancelled" };
-const COLOUR = { queued: "blue", running: "blue", done: "green", error: "red", cancelled: "grey" };
+// ---------------------------------------------------------------------- tabs
+
+function selectTab(name) {
+  if (name === "settings") {
+    // The settings live on their own page (a popup closes when you click away).
+    browser.runtime.openOptionsPage();
+    window.close();
+    return;
+  }
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === name));
+  $("#downloads").hidden = name !== "downloads";
+  $("#status").hidden = name !== "status";
+  if (name === "status") loadStatus();
+  else refresh();
+}
+document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => selectTab(t.dataset.tab)));
+
+// ---------------------------------------------------------------- downloads
+
+const LABELS = {
+  queued: ["QUEUED", "blue"],
+  running: ["DOWNLOADING", "blue"],
+  done: ["DONE", "green"],
+  error: ["FAILED", "red"],
+  cancelled: ["CANCELLED", "grey"],
+};
+
+function siteName(url) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+}
+
+function mini(label, cls, title, onclick) {
+  return el("button", { class: `btn mini ${cls}`.trim(), title, onclick }, label);
+}
 
 function card(job) {
-  const c = el("div", "card " + (COLOUR[job.status] === "grey" ? "" : COLOUR[job.status] || ""));
-  const row = el("div", "row");
-  row.append(el("span", "site", siteOf(job.url)), el("span", "pill " + (COLOUR[job.status] || "grey"), LABEL[job.status] || job.status));
-  c.append(row);
-  c.append(el("div", "line", job.url));
+  const [label, color] = LABELS[job.status] || [String(job.status).toUpperCase(), "grey"];
+  const active = job.status === "running" || job.status === "queued";
 
-  if (job.status === "error") {
-    c.append(el("div", "err", job.error || "The download failed."));
+  // One compact header row: site, status, and the buttons that make sense now.
+  // Open works as soon as the first file is there, so you can start looking while the rest arrives.
+  const buttons = [];
+  if (job.first) buttons.push(mini("Open", "", "Open the first file", () => act({ type: "open", id: job.id }, "Opening...")));
+  if (active) buttons.push(mini("Cancel", "danger", "Stop this download", () => act({ type: "kill", id: job.id })));
+  else buttons.push(mini("Folder", "", "Show the last file in its folder", () => act({ type: "reveal", id: job.id }, "Opening the folder...")));
+
+  const kids = [
+    el(
+      "div",
+      { class: "row" },
+      el("span", { class: "site", title: siteName(job.url) }, siteName(job.url)),
+      el("span", { class: `pill ${color}` }, label),
+      ...buttons
+    ),
+    el("div", { class: "line", title: job.url }, job.url),
+    el("div", { class: "line", title: job.dir }, job.dir),
+  ];
+  if (active) {
+    // gallery-dl doesn't know a gallery's size in advance: a moving bar and a count, no percentage.
+    kids.push(el("div", { class: "bar unknown" }, el("div", { class: "fill" })));
+    kids.push(el("div", { class: "prog" }, job.progress || "Starting..."));
+  } else if (job.status === "error") {
+    kids.push(el("div", { class: "err" }, job.error || "The download failed."));
   } else if (job.progress) {
-    c.append(el("div", "prog", job.progress));
+    kids.push(el("div", { class: "prog" }, job.progress));
   }
-  if (job.note) c.append(el("div", "line", job.note));
-
-  const actions = el("div", "actions");
-  if (job.status === "queued" || job.status === "running") {
-    const b = el("button", "btn mini danger", "Cancel");
-    b.addEventListener("click", async () => {
-      b.disabled = true;
-      const r = await host({ type: "kill", id: job.id }).catch((e) => ({ ok: false, error: String(e) }));
-      if (!r.ok) say(r.error, "bad");
-      browser.runtime.sendMessage({ type: "refresh" }).catch(() => {});
-      load();
-    });
-    actions.append(b);
-  } else {
-    const b = el("button", "btn mini", "Folder");
-    b.addEventListener("click", async () => {
-      const r = await host({ type: "reveal", id: job.id }).catch((e) => ({ ok: false, error: String(e) }));
-      say(r.ok ? "" : "Could not open the folder: " + r.error, "bad");
-    });
-    actions.append(b);
-  }
-  c.append(actions);
-  return c;
+  if (job.note) kids.push(el("div", { class: "prog", title: job.note }, job.note));
+  return el("div", { class: `card ${color}` }, ...kids);
 }
 
-let timer = null;
+function renderJobs(jobs) {
+  const list = $("#list");
+  if (!jobs.length) list.replaceChildren(el("div", { class: "empty" }, "Nothing collected yet. Right-click a page or link and choose Niffler."));
+  else list.replaceChildren(...[...jobs].reverse().map(card));
+  $("#clear").disabled = !jobs.some((j) => j.status !== "running" && j.status !== "queued");
+}
 
-async function load() {
-  clearTimeout(timer);
-  let reply;
+let lastJobs = "";
+let refreshing = false;
+async function refresh() {
+  if (refreshing) return;
+  refreshing = true;
   try {
-    reply = await host({ type: "jobs" });
-  } catch (e) {
-    say("Cannot reach the Niffler core. Run install-local.bat (Windows) or ./install.sh (Linux).", "bad");
-    return;
+    const reply = await send({ type: "jobs" });
+    if (!reply || !reply.ok) throw new Error((reply && reply.error) || "no answer");
+    const json = JSON.stringify(reply.jobs);
+    if (json !== lastJobs) {
+      lastJobs = json;
+      renderJobs(reply.jobs || []);
+    }
+    $("#offline").hidden = true;
+  } catch (err) {
+    $("#offline").textContent = "Can't reach Niffler. Run install-local.bat (Windows) or ./install.sh (Linux). (" + err.message + ")";
+    $("#offline").hidden = false;
+  } finally {
+    refreshing = false;
   }
-  if (!reply || !reply.ok) {
-    say((reply && reply.error) || "No answer from the core.", "bad");
-    return;
-  }
-  say("");
+}
 
-  const list = $("list");
-  list.replaceChildren();
-  const jobs = (reply.jobs || []).slice().reverse(); // newest first
-  if (jobs.length === 0) {
-    list.append(el("div", "empty", "Nothing collected yet. Right-click a page or link and choose Niffler."));
-  }
-  for (const j of jobs) list.append(card(j));
-  $("clear").hidden = !jobs.some((j) => j.status !== "queued" && j.status !== "running");
+$("#clear").addEventListener("click", async () => {
+  await act({ type: "clear" });
+  lastJobs = ""; // force a redraw
+  refresh();
+});
 
-  const busy = jobs.some((j) => j.status === "queued" || j.status === "running");
-  timer = setTimeout(load, busy ? 1000 : 4000);
+setInterval(() => {
+  if (!$("#downloads").hidden) refresh();
+}, 1000);
+
+// ------------------------------------------------------------------- status
+
+function setRow(id, text, cls = "", title = "") {
+  const box = $(id);
+  box.textContent = text;
+  box.className = "v" + (cls ? " " + cls : "");
+  box.title = title;
 }
 
 async function loadStatus() {
-  const panel = $("status");
-  panel.replaceChildren();
-  const row = (k, v, cls) => {
-    const r = el("div", "kv");
-    r.append(el("span", "k", k), el("span", "v" + (cls ? " " + cls : ""), v));
-    panel.append(r);
-  };
-  row("Add-on", browser.runtime.getManifest().version);
-  let s;
+  // the add-on knows its own version without asking anyone
+  setRow("#st-addon", "v" + browser.runtime.getManifest().version + (DEV ? " (dev)" : ""));
+  $("#st-core").textContent = "checking...";
+  $("#dot").className = "dot";
   try {
-    s = await host({ type: "status" });
-  } catch (e) {
-    row("Core", "not reachable", "bad");
-    return;
+    const s = await send({ type: "status" });
+    if (!s || !s.ok) throw new Error((s && s.error) || "no answer");
+    $("#dot").className = "dot ok";
+    $("#st-core").textContent = "Ready, v" + s.version + (s.build ? ` (${s.build})` : "");
+    setRow("#st-gdl", s.gallery_dl || "not found", s.gallery_dl ? "" : "bad");
+    setRow("#st-ffmpeg", s.ffmpeg || "not found (only needed for Pixiv ugoira)", s.ffmpeg ? "" : "muted");
+    if (!s.yile) setRow("#st-yile", "not installed", "muted");
+    else setRow("#st-yile", s.use_yile ? "used for Folder" : "installed (off in Settings)", s.use_yile ? "" : "muted", s.yile);
+    setRow("#st-settings", s.settings_path, "path");
+  } catch (err) {
+    $("#dot").className = "dot bad";
+    $("#st-core").textContent = "Can't reach Niffler";
+    for (const id of ["#st-gdl", "#st-ffmpeg", "#st-yile"]) setRow(id, "-");
+    flash(err.message);
   }
-  row("Core", s.version + (s.build === "dev" ? " (dev build)" : ""));
-  row("gallery-dl", s.gallery_dl || "not found", s.gallery_dl ? "" : "bad");
-  row("ffmpeg", s.ffmpeg || "not found (only needed for Pixiv ugoira)", s.ffmpeg ? "" : "muted");
-  row("Pixiv login", s.pixiv_login ? "logged in" : "not logged in", s.pixiv_login ? "" : "muted");
-  row("Settings", s.settings_path, "path");
 }
 
-for (const t of document.querySelectorAll(".tab")) {
-  t.addEventListener("click", () => {
-    for (const x of document.querySelectorAll(".tab")) x.classList.toggle("active", x === t);
-    $("tab-downloads").hidden = t.dataset.tab !== "downloads";
-    $("tab-status").hidden = t.dataset.tab !== "status";
-    if (t.dataset.tab === "status") loadStatus();
-  });
-}
+$("#open-settings").addEventListener("click", () => act({ type: "open_settings" }));
 
-$("clear").addEventListener("click", async () => {
-  await host({ type: "clear" }).catch(() => {});
-  browser.runtime.sendMessage({ type: "refresh" }).catch(() => {});
-  load();
-});
-
-$("settings").addEventListener("click", () => {
-  browser.runtime.openOptionsPage();
-  window.close();
-});
-
-$("open-settings").addEventListener("click", async () => {
-  const r = await host({ type: "open_settings" }).catch((e) => ({ ok: false, error: String(e) }));
-  say(r.ok ? "" : "Could not open settings.toml: " + r.error, "bad");
-});
-
-load();
+refresh();
