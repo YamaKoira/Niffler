@@ -156,6 +156,17 @@ setInterval(() => {
 
 // ------------------------------------------------------------------- status
 
+function cmpVersion(a, b) {
+  const pa = String(a).split(".").map(Number);
+  const pb = String(b).split(".").map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const x = pa[i] || 0;
+    const y = pb[i] || 0;
+    if (x !== y) return x < y ? -1 : 1;
+  }
+  return 0;
+}
+
 function setRow(id, text, cls = "", title = "") {
   const box = $(id);
   box.textContent = text;
@@ -172,10 +183,15 @@ async function loadStatus() {
     const s = await send({ type: "status" });
     if (!s || !s.ok) throw new Error((s && s.error) || "no answer");
     $("#dot").className = "dot ok";
-    $("#st-core").textContent = "Ready, v" + s.version + (s.build ? ` (${s.build})` : "");
+    $("#st-core").replaceChildren("Ready, v" + s.version + (s.build ? ` (${s.build})` : ""));
+    // An add-on newer than the core: things the add-on asks for may be missing (install the new core).
+    if (cmpVersion(s.version, browser.runtime.getManifest().version) < 0) {
+      $("#st-core").append(el("span", { class: "tag old", title: "Install the core that goes with this add-on (make-release, then install-local.bat or ./install.sh)." }, "older than the add-on"));
+    }
     setRow("#st-gdl", s.gallery_dl || "not found", s.gallery_dl ? "" : "bad");
     setRow("#st-ffmpeg", s.ffmpeg || "not found (only needed for Pixiv ugoira)", s.ffmpeg ? "" : "muted");
-    if (!s.yile) setRow("#st-yile", "not installed", "muted");
+    if (s.yile === undefined) setRow("#st-yile", "the core is too old for this (update it)", "muted"); // a core from before 0.5.3
+    else if (!s.yile) setRow("#st-yile", "not installed", "muted");
     else setRow("#st-yile", s.use_yile ? "used for Folder" : "installed (off in Settings)", s.use_yile ? "" : "muted", s.yile);
     setRow("#st-settings", s.settings_path, "path");
   } catch (err) {

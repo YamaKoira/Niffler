@@ -5,7 +5,7 @@ Right-click anything shiny and Niffler collects the whole gallery with
 a Firefox add-on plus a small Rust program (`niffler`) that Firefox starts through native messaging.
 Windows and Arch Linux. Firefox only for now.
 
-Version 0.5.3: right-click download (a submenu on Pixiv), a live count, Open and Folder buttons, a settings page with general settings and per-site rules, and Pixiv support (login and ugoira as video or GIF).
+Version 0.5.5: right-click download (a submenu on Pixiv), a live count, Open and Folder buttons, a settings page with general settings and per-site rules, and Pixiv support (login and ugoira as video or GIF).
 
 ## What it does
 
@@ -53,12 +53,13 @@ You can still edit the file by hand ("Open settings file").
 | Folder button (`use_yile`) | *Show it in Yile*: Folder opens the download in [Yile](https://github.com/YamaKoira/Yile) instead of Explorer, when Yile is installed |
 | ffmpeg folder (`ffmpeg_dir`) | where ffmpeg is (under Advanced); `bin` next to Niffler on Windows, empty = look on PATH on Linux |
 | No sub-folders (`flat_folders`) | every file goes directly into the folder (uses gallery-dl's `-D` instead of `-d`) |
+| Site folder (`site_folder`) | on (default): gallery-dl's folders start with the site (`pixiv\artist\...`). Off: the site folder is left out and the rest stays (`artist\...`), so the download folder or a site rule decides where each site goes. Niffler asks gallery-dl which site a link is (`gallery-dl -E`, offline) and passes `-o path-sub={"pixiv":""}`; skipping files you already have still works |
 | File names (`filename`) | gallery-dl's file name format, e.g. `{id}_{num}.{extension}`; empty = gallery-dl's default |
 | gallery-dl program (`gallery_dl`) | `bin\gallery-dl.exe` on Windows, `gallery-dl` from PATH on Linux |
 
 **Sites.** Add rules that match a link by pattern (`*` = anything, `?` = one character, matched against the whole
 link, e.g. `*pixiv.net*`). The first matching rule wins. A rule can set its own folder, flags (added on top of the
-default flags, or on their own), file names and sub-folders; everything it leaves alone follows the
+default flags, or on their own), file names, sub-folders and site folder; everything it leaves alone follows the
 general setting (including the ugoira choice). *Try a link* shows which rule a link would use, including your unsaved changes.
 
 Niffler runs gallery-dl with `--config-ignore` and reads **only its own** `gallery-dl.conf`, which sits next

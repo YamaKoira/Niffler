@@ -165,6 +165,11 @@ function siteComponent(site) {
 
   const flat = choiceSelect("flat-choice", "Whether this site's files go into sub-folders", "Follow the general setting", "No sub-folders", "Make sub-folders");
   flat.value = toChoice(site.flat_folders);
+  const siteFolder = choiceSelect("site-folder-choice", "Whether gallery-dl's site folder (pixiv, e621 ...) is made, with the artist folder below it", "Follow the general setting", "Keep the site folder", "Leave the site folder out");
+  siteFolder.value = toChoice(site.site_folder);
+  const syncSiteFolder = () => (siteFolder.disabled = flat.value === "yes");
+  flat.addEventListener("change", syncSiteFolder);
+  syncSiteFolder();
 
   const ugoira = el("select", { class: "ugoira-choice", title: "What a plain Download does with a Pixiv ugoira on this site" },
     el("option", { value: "" }, "Follow the general setting"), el("option", { value: "video" }, "Make a video"),
@@ -184,6 +189,7 @@ function siteComponent(site) {
     el("label", { class: "field" }, el("span", { class: "label" }, "Folder"),
       el("span", { class: "with-button" }, dir, el("button", { class: "btn browse", type: "button", onclick: () => browseInto(dir) }, "Browse..."))),
     el("label", { class: "field" }, el("span", { class: "label" }, "Sub-folders"), flat),
+    el("label", { class: "field" }, el("span", { class: "label" }, "Site folder"), siteFolder),
     el("label", { class: "field" }, el("span", { class: "label" }, "File names"), filename),
     el("label", { class: "field" }, el("span", { class: "label" }, "Ugoira"), ugoira),
     editor.root
@@ -212,6 +218,7 @@ function siteComponent(site) {
       inherit_args: inherit.checked,
       filename: filename.value.trim(),
       flat_folders: fromChoice(flat.value),
+      site_folder: fromChoice(siteFolder.value),
       ugoira: ugoira.value,
     }),
   };
@@ -244,12 +251,17 @@ function remove(comp) {
 }
 
 $("#add-site").addEventListener("click", () => {
-  const comp = siteComponent({ patterns: [], dir: "", args: "", inherit_args: true, filename: "", flat_folders: null, ugoira: "" });
+  const comp = siteComponent({ patterns: [], dir: "", args: "", inherit_args: true, filename: "", flat_folders: null, site_folder: null, ugoira: "" });
   sites.push(comp);
   renderSites();
   updateDirty();
   if (comp.root.scrollIntoView) comp.root.scrollIntoView({ block: "center" });
   comp.patterns.focus();
+});
+
+// "Site folder" means nothing without sub-folders.
+document.addEventListener("change", (e) => {
+  if (e.target && e.target.id === "flat-folders") $("#site-folder").disabled = e.target.checked;
 });
 
 // ------------------------------------------------------------ whole settings
@@ -262,6 +274,7 @@ function collect() {
       extra_args: defaults ? defaults.getArgs() : "",
       filename: $("#filename").value.trim(),
       flat_folders: $("#flat-folders").checked,
+      site_folder: $("#site-folder").checked,
       use_yile: $("#use-yile").checked,
       ugoira: $("#ugoira").value,
       ugoira_video: $("#ugoira-video").value,
@@ -311,7 +324,8 @@ function fillYile(on, path) {
   const box = $("#use-yile");
   box.checked = !!on;
   box.disabled = !path && !on;
-  $("#yile-note").textContent = path ? "" : "(Yile isn't installed)";
+  // undefined: a core from before this setting existed, which can't tell (and ignores the setting).
+  $("#yile-note").textContent = path === undefined ? "(the core is too old for this (update it))" : path ? "" : "(Yile isn't installed)";
   $("#yile-note").title = path || "";
 }
 
@@ -321,6 +335,8 @@ function fill(settings) {
   $("#gallery-dl").value = g.gallery_dl || "";
   $("#filename").value = g.filename || "";
   $("#flat-folders").checked = !!g.flat_folders;
+  $("#site-folder").checked = g.site_folder !== false;
+  $("#site-folder").disabled = !!g.flat_folders;
   $("#ugoira").value = g.ugoira || "video";
   $("#ugoira-video").value = g.ugoira_video || "mp4";
   $("#ffmpeg-dir").value = g.ffmpeg_dir || "";
@@ -382,13 +398,14 @@ function renderTry() {
   const g = now.general;
   const folder = (site && site.dir) || g.default_dir;
   const flat = site && typeof site.flat_folders === "boolean" ? site.flat_folders : g.flat_folders;
+  const siteFolder = site && typeof site.site_folder === "boolean" ? site.site_folder : g.site_folder !== false;
   const names = (site && site.filename) || g.filename;
   const ugoiraChoice = (site && site.ugoira) || g.ugoira;
   const ugoiraText = ugoiraChoice === "video" ? `a video (${g.ugoira_video})` : ugoiraChoice === "gif" ? "a GIF" : "kept as a ZIP of frames";
   const flags = site ? (site.inherit_args ? [g.extra_args, site.args] : [site.args]).filter(Boolean).join(" ") : g.extra_args;
   out.replaceChildren(
     el("div", {}, el("b", {}, site ? `Rule ${rule + 1}` : "No rule matches"), site ? ` (pattern ${pattern})` : ": the defaults are used"),
-    el("div", {}, "Folder: ", el("code", {}, folder), flat ? " (no sub-folders)" : " (gallery-dl adds sub-folders)"),
+    el("div", {}, "Folder: ", el("code", {}, folder), flat ? " (no sub-folders)" : siteFolder ? " (gallery-dl adds sub-folders: site, artist ...)" : " (gallery-dl adds sub-folders, without the site folder: artist ...)"),
     el("div", {}, "Flags: ", el("code", {}, flags || "(none)")),
     el("div", {}, "File names: ", el("code", {}, names || "(gallery-dl's default)")),
     el("div", {}, "Pixiv ugoira: ", ugoiraText)

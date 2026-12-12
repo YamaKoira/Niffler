@@ -26,6 +26,9 @@ pub struct General {
     pub ffmpeg_dir: String,
     /// "Folder" shows the file in Yile (when it's installed) instead of Explorer / the file manager.
     pub use_yile: bool,
+    /// false = leave out gallery-dl's site folder ("pixiv", "e621"...) and keep the rest (the artist, the tags...),
+    /// so the download folder you choose holds the artists directly. No effect with `flat_folders`.
+    pub site_folder: bool,
 }
 
 impl Default for General {
@@ -40,6 +43,7 @@ impl Default for General {
             ugoira_video: "mp4".into(),
             ffmpeg_dir: paths::FFMPEG_DIR_SETTING.into(),
             use_yile: false,
+            site_folder: true,
         }
     }
 }
@@ -58,6 +62,8 @@ pub struct Site {
     pub filename: String,
     /// None = follow the general setting; Some(true/false) = this site decides.
     pub flat_folders: Option<bool>,
+    /// None = follow the general setting; Some(true/false) = this site decides.
+    pub site_folder: Option<bool>,
     /// Empty = follow the general setting; otherwise "video", "gif" or "zip".
     pub ugoira: String,
 }
@@ -71,6 +77,7 @@ impl Default for Site {
             inherit_args: true,
             filename: String::new(),
             flat_folders: None,
+            site_folder: None,
             ugoira: String::new(),
         }
     }
@@ -88,6 +95,8 @@ pub struct Settings {
 pub struct Resolved {
     pub dir: String,
     pub flat: bool,
+    /// Keep gallery-dl's site folder (only matters without `flat`).
+    pub site_folder: bool,
     pub filename: String,
     pub args: Vec<String>,
     pub matched: Option<String>,
@@ -147,6 +156,7 @@ impl Settings {
                 Resolved {
                     dir: expand_dir(dir),
                     flat: site.flat_folders.unwrap_or(g.flat_folders),
+                    site_folder: site.site_folder.unwrap_or(g.site_folder),
                     filename: filename.trim().to_string(),
                     args,
                     matched: Some(pattern.clone()),
@@ -157,6 +167,7 @@ impl Settings {
             None => Resolved {
                 dir: expand_dir(&g.default_dir),
                 flat: g.flat_folders,
+                site_folder: g.site_folder,
                 filename: g.filename.trim().to_string(),
                 args: split_args(&g.extra_args),
                 matched: None,
@@ -344,6 +355,9 @@ pub fn apply(current: &str, new: &Settings) -> Result<String, String> {
     if general.contains_key("ffmpeg_dir") || g.ffmpeg_dir != d.ffmpeg_dir {
         set_str(general, "ffmpeg_dir", &g.ffmpeg_dir);
     }
+    if general.contains_key("site_folder") || g.site_folder != d.site_folder {
+        set_bool(general, "site_folder", g.site_folder);
+    }
     if general.contains_key("use_yile") || g.use_yile != d.use_yile {
         set_bool(general, "use_yile", g.use_yile);
     }
@@ -381,7 +395,7 @@ pub fn apply(current: &str, new: &Settings) -> Result<String, String> {
             set_or_remove(t, "args", &site.args);
             set_or_remove(t, "filename", &site.filename);
             set_or_remove(t, "ugoira", &site.ugoira);
-            for (key, choice) in [("flat_folders", site.flat_folders)] {
+            for (key, choice) in [("flat_folders", site.flat_folders), ("site_folder", site.site_folder)] {
                 match choice {
                     None => {
                         t.remove(key); // absent = follow the general setting
@@ -441,6 +455,7 @@ default_dir = '{downloads}'
 extra_args = ""             # extra gallery-dl options for every download, e.g. "--sleep 1"
 # filename = ""             # gallery-dl file name format, e.g. "{{id}}_{{num}}.{{extension}}" (empty = gallery-dl's default)
 # flat_folders = false      # true = no sub-folders: everything goes directly into the download folder
+# site_folder = true       # false = leave out gallery-dl's site folder (pixiv, e621 ...) and keep the artist folder
 # ugoira = "video"          # what a plain Download does with a Pixiv ugoira (animation): "video", "gif" or "zip" (keep the frames)
 # ugoira_video = "mp4"      # which video format "video" means: "mp4" or "webm"
 # ffmpeg_dir = '{ffmpeg_dir}'   # where ffmpeg is, for ugoira: relative to the Niffler folder; empty = look on PATH

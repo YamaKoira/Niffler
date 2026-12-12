@@ -323,6 +323,15 @@ pub fn build_args(r: &Resolved, url: &str, dir: &str, ugoira: &str, conf: Option
     args
 }
 
+/// Leaves gallery-dl's site folder out of the path: its `path-sub` turns a folder named exactly `category` into nothing,
+/// and gallery-dl skips empty folder names. Everything below it (artist, tags...) stays, and so does skipping files you
+/// already have (gallery-dl works out the path before downloading). Goes just before the URL.
+pub fn leave_out_site_folder(args: &mut Vec<String>, category: &str) {
+    let at = args.len().saturating_sub(1);
+    let sub = serde_json::json!({ category: "" }).to_string();
+    args.splice(at..at, ["-o".to_string(), format!("path-sub={sub}")]);
+}
+
 /// PATH for gallery-dl, with the ffmpeg folder in front. gallery-dl looks for plain "ffmpeg".
 pub fn path_with(dir: &Path, current: Option<std::ffi::OsString>) -> std::ffi::OsString {
     let mut parts = vec![dir.to_path_buf()];
@@ -387,7 +396,15 @@ pub fn run(id: u32, verbose: bool) -> Result<(), String> {
     }
 
     let conf = paths::gallery_conf_path();
-    let args = build_args(&resolved, &job.url, &job.dir, &job.ugoira, conf.is_file().then_some(conf.as_path()));
+    let conf = conf.is_file().then_some(conf.as_path());
+    let mut args = build_args(&resolved, &job.url, &job.dir, &job.ugoira, conf);
+    if !resolved.flat && !resolved.site_folder {
+        // gallery-dl names the site folder after the link's "category"; ask it which (offline, instant).
+        match crate::tools::gallery_dl_category(&tool, &job.url, conf) {
+            Some(category) => leave_out_site_folder(&mut args, &category),
+            None => paths::log(&format!("#{id}: couldn't tell the site of {}, keeping its folder", job.url)),
+        }
+    }
 
     let mut cmd = Command::new(&tool);
     cmd.current_dir(&data)
@@ -562,6 +579,13 @@ mod tests {
     }
 
     #[test]
+    fn the_site_folder_is_left_out_just_before_the_url() {
+        let mut args = vec!["--config-ignore".to_string(), "-d".into(), "/dl".into(), "https://www.pixiv.net/artworks/1".into()];
+        leave_out_site_folder(&mut args, "pixiv");
+        assert_eq!(args[3..], ["-o".to_string(), r#"path-sub={"pixiv":""}"#.to_string(), "https://www.pixiv.net/artworks/1".to_string()]);
+    }
+
+    #[test]
     fn open_takes_the_first_new_file_or_else_the_first_skipped_one() {
         assert_eq!(first_file("/dl/new.png", "/dl/had.png"), "/dl/new.png");
         assert_eq!(first_file("", "/dl/had.png"), "/dl/had.png", "everything skipped: still something to open");
@@ -612,6 +636,7 @@ mod tests {
         Resolved {
             dir: "/dl".into(),
             flat,
+            site_folder: true,
             filename: filename.into(),
             args: args.iter().map(|a| a.to_string()).collect(),
             matched: None,
