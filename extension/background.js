@@ -79,6 +79,18 @@ async function refresh() {
 // pixivOnly entries are only offered on pixiv.net pages, they mean nothing elsewhere.
 // These are top-level entries on purpose: with one visible entry Firefox shows it as a plain
 // button, with several it groups them under a "Niffler" submenu by itself.
+// Yarn (Yile's add-on) lists our downloads too: tell it one started, so its icon turns orange at once instead of at
+// its next look. Nothing happens if Yarn isn't installed.
+const YARN_IDS = ["yarn@yile-yamakoira", "yarn-dev@yile-yamakoira"];
+function pokeYarn() {
+  for (const id of YARN_IDS) {
+    try {
+      const sent = browser.runtime.sendMessage(id, { type: "started" });
+      if (sent && sent.catch) sent.catch(() => {});
+    } catch (_) {}
+  }
+}
+
 const MENU = {
   "niffler-download": { title: "Download with Niffler", ugoira: "" }, // your default: Settings
   "niffler-ugoira-gif": { title: "Download, ugoira as GIF", ugoira: "gif", pixivOnly: true },
@@ -106,6 +118,7 @@ async function onMenuClick(info) {
       timer = setTimeout(() => { flashError = null; refresh(); }, 8000);
       return;
     }
+    pokeYarn();
   } catch (e) {
     flashError = "cannot reach the core. Run install-local.bat (or ./install.sh).";
     setIcon("error", "Niffler: " + flashError);

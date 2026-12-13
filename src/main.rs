@@ -42,15 +42,16 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Which add-ons may start Niffler is decided by Firefox, from the allowed_extensions in
 /// the host's manifest file.
 fn is_host_launch(args: &[String]) -> bool {
-    args.iter().any(|a| a == EXTENSION_ID || a == YARN_ID)
+    args.iter().any(|a| a == EXTENSION_ID || YARN_IDS.contains(&a.as_str()))
 }
 
 /// Yarn (Yile's Firefox add-on) may start us too, to list our downloads in its popup and open, show (in Yile),
 /// cancel or clear them. The installer lists it in allowed_extensions; anything else it asks is refused (host::run).
-const YARN_ID: &str = "yarn@yile-yamakoira";
+/// The real Yarn, and its test copy (Yile's yarn-dev.bat), which only the dev setup here lets in.
+const YARN_IDS: [&str; 2] = ["yarn@yile-yamakoira", "yarn-dev@yile-yamakoira"];
 
 fn started_by_yarn(args: &[String]) -> bool {
-    args.iter().any(|a| a == YARN_ID)
+    args.iter().any(|a| YARN_IDS.contains(&a.as_str()))
 }
 
 fn main() -> ExitCode {
@@ -219,7 +220,8 @@ mod yarn_tests {
 
     #[test]
     fn yarn_may_start_the_host_but_only_as_yarn() {
-        let args = a(&["x", "/x/host.json", super::YARN_ID]);
+        let args = a(&["x", "/x/host.json", super::YARN_IDS[0]]);
+        assert!(super::started_by_yarn(&a(&["x", "/x/host.json", super::YARN_IDS[1]])));
         assert!(super::is_host_launch(&args));
         assert!(super::started_by_yarn(&args));
         assert!(!super::started_by_yarn(&a(&["x", "/x/host.json", super::EXTENSION_ID])));

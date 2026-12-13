@@ -174,10 +174,14 @@ fn unit(r: Result<(), String>) -> Value {
 
 /// Where "Folder" should take you: the last saved file (selected in its folder), or
 /// the job's download folder. Both come from our own history, never from the page.
+/// "Folder": the download's first file, selected in its own folder (gallery-dl puts it in a sub-folder such as
+/// e621\artist, not straight in the download folder). Then the last one, then the download folder itself.
 fn reveal_target(job: &jobs::Job) -> Result<(PathBuf, bool), String> {
-    let last = PathBuf::from(&job.last);
-    if !job.last.is_empty() && last.exists() {
-        return Ok((last, true));
+    for f in [&job.first, &job.last] {
+        let p = PathBuf::from(f);
+        if !f.is_empty() && p.exists() {
+            return Ok((p, true));
+        }
     }
     let dir = PathBuf::from(&job.dir);
     if dir.is_dir() {
@@ -343,7 +347,7 @@ mod tests {
     }
 
     #[test]
-    fn folder_goes_to_the_last_file_or_else_the_download_folder() {
+    fn folder_goes_to_the_first_file_then_the_last_then_the_download_folder() {
         let dir = std::env::temp_dir().join(format!("niffler-reveal-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -351,6 +355,18 @@ mod tests {
         std::fs::write(&file, "x").unwrap();
         let mut job = jobs::Job { dir: dir.to_string_lossy().into(), last: file.to_string_lossy().into(), ..jobs::Job::default() };
         assert_eq!(reveal_target(&job), Ok((file.clone(), true)));
+        // The first file wins: everything already there (a re-run) leaves "last" empty, "first" still points into the
+        // gallery's own sub-folder.
+        let sub = dir.join("e621").join("artist");
+        std::fs::create_dir_all(&sub).unwrap();
+        let first = sub.join("1.png");
+        std::fs::write(&first, "x").unwrap();
+        job.first = first.to_string_lossy().into();
+        assert_eq!(reveal_target(&job), Ok((first.clone(), true)), "the first file, in its own folder");
+        job.last = String::new();
+        assert_eq!(reveal_target(&job), Ok((first.clone(), true)), "all skipped: still the first file");
+        job.first = String::new();
+        job.last = file.to_string_lossy().into();
         job.last = dir.join("gone.png").to_string_lossy().into();
         assert_eq!(reveal_target(&job), Ok((dir.clone(), false)), "file moved: open the folder");
         job.last = String::new();

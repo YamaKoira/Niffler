@@ -34,7 +34,7 @@ echo "== Creating the dev add-on =="
 tools/make-dev-extension.sh dist-dev/extension "$DEV_EXT_ID" "$DEV_HOST"
 
 echo "== Registering the dev host with Firefox =="
-write_host_manifest "$DEV_HOST" "Niffler native host (dev)" "$PWD/dist-dev/niffler" "$DEV_EXT_ID"
+write_host_manifest "$DEV_HOST" "Niffler native host (dev)" "$PWD/dist-dev/niffler" "$DEV_EXT_ID" "yarn-dev@yile-yamakoira"
 
 echo
 echo "Settings file of the dev copy:"
