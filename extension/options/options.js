@@ -128,6 +128,7 @@ function flagsEditor(initialArgs, { additive = false, headLeft = null } = {}) {
 const parsePatterns = (text) => text.split(/[\s,;]+/).filter(Boolean);
 let defaults = null;
 let sites = [];
+let loadedGeneral = {}; // what settings.toml had, so settings the page has no field for are kept
 
 async function browseInto(input) {
   try {
@@ -172,9 +173,10 @@ function siteComponent(site) {
   syncSiteFolder();
 
   const ugoira = el("select", { class: "ugoira-choice", title: "What a plain Download does with a Pixiv ugoira on this site" },
-    el("option", { value: "" }, "Follow the general setting"), el("option", { value: "video" }, "Make a video"),
-    el("option", { value: "gif" }, "Make a GIF"), el("option", { value: "zip" }, "Keep the frames (ZIP)"));
-  ugoira.value = site.ugoira || "";
+    el("option", { value: "" }, "Follow the general setting"), el("option", { value: "auto" }, "Let Niffler decide"),
+    el("option", { value: "video" }, "Make a video"), el("option", { value: "image" }, "Make an animated image"),
+    el("option", { value: "zip" }, "Keep the frames (ZIP)"));
+  ugoira.value = ugoiraValue(site.ugoira || "");
 
   const title = el("span", { class: "title" });
   const up = el("button", { class: "btn small up", type: "button", title: "Move up (earlier rules win)", onclick: () => move(comp, -1) }, "\u2191");
@@ -226,6 +228,11 @@ function siteComponent(site) {
   return comp;
 }
 
+// "gif" is the older name of "image" (an animated image, GIF or APNG).
+function ugoiraValue(v) {
+  return v === "gif" ? "image" : v;
+}
+
 function renderSites() {
   sites.forEach((s, i) => s.label(i, sites.length));
   const nodes = sites.map((s) => s.root);
@@ -269,6 +276,7 @@ document.addEventListener("change", (e) => {
 function collect() {
   return {
     general: {
+      ...loadedGeneral, // settings that are only in settings.toml (ugoira_small_size ...) stay as they are
       gallery_dl: $("#gallery-dl").value.trim(),
       default_dir: $("#default-dir").value.trim(),
       extra_args: defaults ? defaults.getArgs() : "",
@@ -278,6 +286,7 @@ function collect() {
       use_yile: $("#use-yile").checked,
       ugoira: $("#ugoira").value,
       ugoira_video: $("#ugoira-video").value,
+      ugoira_image: $("#ugoira-image").value,
       ffmpeg_dir: $("#ffmpeg-dir").value.trim(),
     },
     site: sites.map((s) => s.get()),
@@ -337,8 +346,10 @@ function fill(settings) {
   $("#flat-folders").checked = !!g.flat_folders;
   $("#site-folder").checked = g.site_folder !== false;
   $("#site-folder").disabled = !!g.flat_folders;
-  $("#ugoira").value = g.ugoira || "video";
-  $("#ugoira-video").value = g.ugoira_video || "mp4";
+  loadedGeneral = { ...g };
+  $("#ugoira").value = ugoiraValue(g.ugoira || "auto");
+  $("#ugoira-video").value = g.ugoira_video || "webm";
+  $("#ugoira-image").value = g.ugoira_image || "apng";
   $("#ffmpeg-dir").value = g.ffmpeg_dir || "";
   defaults = flagsEditor(g.extra_args || "");
   $("#default-flags").replaceChildren(defaults.root);
@@ -369,6 +380,7 @@ async function save() {
     const reply = await send({ type: "save_settings", settings });
     if (!reply || !reply.ok) return banner((reply && reply.error) || "No answer from Niffler");
     baseline = JSON.stringify(settings);
+    browser.runtime.sendMessage({ type: "settings_saved" }).catch(() => {}); // the right-click menu follows the ugoira setting
     banner("Saved. The next download uses these settings.", false);
     updateDirty();
   } catch (err) {
@@ -401,7 +413,13 @@ function renderTry() {
   const siteFolder = site && typeof site.site_folder === "boolean" ? site.site_folder : g.site_folder !== false;
   const names = (site && site.filename) || g.filename;
   const ugoiraChoice = (site && site.ugoira) || g.ugoira;
-  const ugoiraText = ugoiraChoice === "video" ? `a video (${g.ugoira_video})` : ugoiraChoice === "gif" ? "a GIF" : "kept as a ZIP of frames";
+  const image = g.ugoira_image === "gif" ? "a GIF" : "an APNG";
+  const ugoiraText = {
+    auto: `Niffler decides: ${image} when small (${g.ugoira_small_size || 500} px, ${g.ugoira_small_frames || 60} frames at most), otherwise a video (${g.ugoira_video})`,
+    video: `a video (${g.ugoira_video})`,
+    image,
+    zip: "kept as a ZIP of frames",
+  }[ugoiraValue(ugoiraChoice)];
   const flags = site ? (site.inherit_args ? [g.extra_args, site.args] : [site.args]).filter(Boolean).join(" ") : g.extra_args;
   out.replaceChildren(
     el("div", {}, el("b", {}, site ? `Rule ${rule + 1}` : "No rule matches"), site ? ` (pattern ${pattern})` : ": the defaults are used"),

@@ -3,7 +3,7 @@
 //! touch it at once (one per running download), so every change goes through a lock file.
 
 use crate::paths;
-use crate::settings::{Resolved, Settings};
+use crate::settings::{Resolved, Settings, Ugoira};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
@@ -20,7 +20,7 @@ pub struct Job {
     pub id: u32,
     pub url: String,
     pub dir: String,
-    /// What was picked in the menu for Pixiv ugoira: "video", "gif", or "" = the default for this link.
+    /// What was picked in the menu for Pixiv ugoira: "video", "image" ("gif" from older add-ons), or "" = the default for this link.
     pub ugoira: String,
     /// queued | running | done | error | cancelled
     pub status: String,
@@ -158,8 +158,8 @@ pub fn start(url: &str, ugoira: &str) -> Result<Started, String> {
     if !is_http_url(url) {
         return Err("not an http(s) URL".into());
     }
-    if !["", "video", "gif"].contains(&ugoira) {
-        return Err("ugoira must be video or gif".into());
+    if !["", "video", "image", "gif"].contains(&ugoira) {
+        return Err("ugoira must be video or image".into());
     }
     let settings = Settings::load().map_err(|e| format!("settings.toml: {e}"))?;
     Ok(Started { job: create(url, &settings.resolve(url).dir, ugoira) })
@@ -213,18 +213,74 @@ pub enum Line {
     Saved(String),
     /// A file that was already there (gallery-dl prints "# path").
     Skipped(String),
+    /// What an ugoira is going through, from Niffler's own markers: what the popup should say meanwhile.
+    Stage(String),
     Other,
 }
+
+/// Marker lines Niffler asks gallery-dl to print for an ugoira (see `stage_markers`), never a file path.
+const MARK: &str = "NIFFLER|ugoira|";
 
 pub fn parse_line(line: &str) -> Line {
     let l = line.trim();
     if l.is_empty() {
         return Line::Other;
     }
+    if let Some(rest) = l.strip_prefix(MARK) {
+        return Line::Stage(stage_text(rest));
+    }
     match l.strip_prefix("# ") {
         Some(rest) => Line::Skipped(rest.trim().to_string()),
         None => Line::Saved(l.to_string()),
     }
+}
+
+/// "download" -> "Downloading the animation...", "convert|apng|48" -> "Making an APNG (48 frames)...".
+fn stage_text(marker: &str) -> String {
+    let parts: Vec<&str> = marker.split('|').collect();
+    match parts.as_slice() {
+        ["convert", format, rest @ ..] => {
+            let what = match *format {
+                "apng" => "an APNG",
+                "gif" => "a GIF",
+                "mp4" => "an MP4",
+                _ => "a WebM",
+            };
+            match rest.first().and_then(|n| n.parse::<u32>().ok()) {
+                Some(n) => format!("Making {what} ({n} frames)..."),
+                None => format!("Making {what}..."),
+            }
+        }
+        _ => "Downloading the animation...".into(),
+    }
+}
+
+/// gallery-dl prints nothing while it downloads an ugoira and ffmpeg converts it, so the popup sat at "Looking for
+/// files..." until the end. These print a marker line (`NIFFLER|ugoira|...`) when an ugoira's zip starts downloading
+/// (after the check for a finished file, so a skipped one says nothing) and just before each converter runs (same
+/// filter, so only the converter that really runs announces itself). They go first in the list, so their "file" step
+/// runs before the converter's.
+fn stage_markers(converters: &[(&str, Option<String>)]) -> Vec<serde_json::Value> {
+    let ugoira = "'_ugoira_frame_data' in locals()";
+    let marker = |event: &str, format: String, filter: String| {
+        serde_json::json!({
+            "name": "metadata",
+            "event": event,
+            "filename": "-",
+            "content-format": format,
+            "filter": filter,
+            "whitelist": ["pixiv", "danbooru"],
+        })
+    };
+    let mut out = vec![marker("prepare-after", format!("{MARK}download\n"), ugoira.into())];
+    for (format, filter) in converters {
+        let filter = match filter {
+            Some(f) => format!("{ugoira} and ({f})"),
+            None => ugoira.into(),
+        };
+        out.push(marker("file", format!("\x0cF {MARK}convert|{format}|{{len(frames)}}\n"), filter));
+    }
+    out
 }
 
 fn files(n: u32) -> String {
@@ -286,6 +342,50 @@ pub fn explain_error(err_lines: &[String], code: Option<i32>) -> String {
     }
 }
 
+/// gallery-dl's ugoira converter for one format: "webm", "mp4", "gif" or "apng". The ffmpeg
+/// settings are gallery-dl's own `--ugoira` presets; APNG has no preset, so it is added here
+/// (full colour, saved as .png, loops forever). `filter` limits it to some animations.
+fn ugoira_pp(format: &str, filter: Option<String>) -> serde_json::Value {
+    let mut pp = match format {
+        "mp4" => serde_json::json!({
+            "extension": "mp4",
+            "ffmpeg-args": ["-c:v", "libx264", "-b:v", "5M", "-pix_fmt", "yuv420p", "-an"],
+            "libx264-prevent-odd": true,
+        }),
+        "gif" => serde_json::json!({
+            "extension": "gif",
+            "ffmpeg-args": ["-filter_complex", "[0:v] split [a][b];[a] palettegen [p];[b][p] paletteuse"],
+            "repeat-last-frame": false,
+        }),
+        "apng" => serde_json::json!({
+            "extension": "png",
+            "ffmpeg-args": ["-c:v", "apng", "-plays", "0", "-f", "apng"],
+            "repeat-last-frame": false,
+        }),
+        _ => serde_json::json!({
+            "extension": "webm",
+            "ffmpeg-args": ["-c:v", "libvpx-vp9", "-crf", "12", "-b:v", "0", "-pix_fmt", "yuv420p", "-an"],
+        }),
+    };
+    pp["name"] = "ugoira".into();
+    pp["whitelist"] = serde_json::json!(["pixiv", "danbooru"]);
+    if let Some(filter) = filter {
+        pp["filter"] = filter.into();
+    }
+    pp
+}
+
+/// A gallery-dl filter (Python) that is true for a small animation: at most `size` pixels on
+/// its longest side and at most `frames` frames. Pixiv calls the size width/height, Danbooru
+/// image_width/image_height; an animation without a size counts as big.
+fn small_ugoira(size: u32, frames: u32) -> String {
+    format!(
+        "max(locals().get('width') or locals().get('image_width') or 99999, \
+         locals().get('height') or locals().get('image_height') or 99999) <= {size} \
+         and len(locals().get('frames') or ()) <= {frames}"
+    )
+}
+
 /// The gallery-dl command line for one download. The URL comes last.
 pub fn build_args(r: &Resolved, url: &str, dir: &str, ugoira: &str, conf: Option<&Path>) -> Vec<String> {
     // Niffler's own settings are the only source of options: never read the person's own
@@ -302,20 +402,40 @@ pub fn build_args(r: &Resolved, url: &str, dir: &str, ugoira: &str, conf: Option
         args.push("-f".into());
         args.push(r.filename.clone());
     }
-    // Pixiv ugoira: let ffmpeg make a video or GIF. A --ugoira you wrote yourself in the flags
-    // wins, otherwise the animation would be converted twice.
+    // Pixiv ugoira: let ffmpeg make a video or an animated image. A --ugoira you wrote yourself
+    // in the flags wins, otherwise the animation would be converted twice.
     if !r.args.iter().any(|a| a == "--ugoira" || a.starts_with("--ugoira=")) {
-        let format = r.ugoira_format(ugoira);
-        args.push("--ugoira".into());
-        args.push(format.clone());
-        if format != "zip" {
-            // --ugoira alone asks for one file per frame, which gallery-dl cannot skip: the frames
-            // are deleted after the conversion, so it never finds anything it already has. Asking for
-            // the animation's single zip makes gallery-dl look for the finished video or GIF
-            // (its file name, with the new extension) before downloading anything, so an
-            // existing file is skipped, a GIF does not block a video, and no frames pile up.
-            args.push("-o".into());
-            args.push("extractor.ugoira=true".into());
+        // (format, filter) of each converter
+        let plan: Option<Vec<(String, Option<String>)>> = match r.ugoira_plan(ugoira) {
+            Ugoira::Zip => None,
+            Ugoira::Video(f) | Ugoira::Image(f) => Some(vec![(f, None)]),
+            Ugoira::Auto { video, image, size, frames } => {
+                let small = small_ugoira(size, frames);
+                Some(vec![(image, Some(small.clone())), (video, Some(format!("not ({small})")))])
+            }
+        };
+        let converters = plan.map(|plan| {
+            let named: Vec<(&str, Option<String>)> = plan.iter().map(|(f, filter)| (f.as_str(), filter.clone())).collect();
+            let mut pps = stage_markers(&named);
+            pps.extend(plan.iter().map(|(f, filter)| ugoira_pp(f, filter.clone())));
+            pps
+        });
+        match converters {
+            None => {
+                args.push("--ugoira".into());
+                args.push("zip".into());
+            }
+            Some(pps) => {
+                args.push("-o".into());
+                args.push(format!("extractor.postprocessors={}", serde_json::Value::Array(pps)));
+                // gallery-dl downloads frames one by one unless asked for the animation's single zip.
+                // Frames can't be skipped (they are deleted after the conversion, so gallery-dl never
+                // finds anything it already has). With the zip, gallery-dl looks for the finished video
+                // or image (its file name, with the new extension) before downloading anything, so an
+                // existing file is skipped, an image does not block a video, and no frames pile up.
+                args.push("-o".into());
+                args.push("extractor.ugoira=true".into());
+            }
         }
     }
     args.extend(r.args.iter().cloned());
@@ -522,6 +642,16 @@ fn execute(id: u32, mut cmd: Command, tool: &Path, verbose: bool) -> Result<Atte
                     first_skipped = path;
                 }
             }
+            Line::Stage(text) => {
+                // shown at once; the count takes over again with the next file
+                let text = if saved + skipped > 0 { format!("{} · {text}", running_text(saved, skipped)) } else { text };
+                if verbose {
+                    print!("\r{text:<60}");
+                    let _ = std::io::stdout().flush();
+                }
+                update(id, |j| j.progress = text);
+                return;
+            }
             Line::Other => return,
         }
         let text = running_text(saved, skipped);
@@ -642,7 +772,17 @@ mod tests {
             matched: None,
             ugoira: "video".into(),
             ugoira_video: "mp4".into(),
+            ugoira_image: "apng".into(),
+            ugoira_small_size: 500,
+            ugoira_small_frames: 60,
         }
+    }
+
+    /// The converters Niffler hands gallery-dl (the JSON after extractor.postprocessors=).
+    fn converters(args: &[String]) -> Vec<serde_json::Value> {
+        let pp = args.iter().find_map(|a| a.strip_prefix("extractor.postprocessors=")).expect("converters are passed");
+        let all = serde_json::from_str::<Vec<serde_json::Value>>(pp).unwrap();
+        all.into_iter().filter(|p| p["name"] == "ugoira").collect()
     }
 
     #[test]
@@ -650,61 +790,104 @@ mod tests {
         let conf = Path::new("/c/gallery-dl.conf");
         let r = resolved(false, "", &["--sleep", "2"]);
         let args = build_args(&r, "https://x.test/post/1", "/dl", "", Some(conf));
-        assert_eq!(
-            args,
-            ["--config-ignore", "-c", "/c/gallery-dl.conf", "-d", "/dl", "--ugoira", "mp4", "-o", "extractor.ugoira=true", "--sleep", "2", "https://x.test/post/1"]
-        );
+        assert_eq!(args[..5], ["--config-ignore", "-c", "/c/gallery-dl.conf", "-d", "/dl"]);
+        assert_eq!(args[args.len() - 3..], ["--sleep", "2", "https://x.test/post/1"], "your flags, then the URL, last");
         assert!(!args.iter().any(|a| a.contains("archive")), "no download list: existing files decide what is skipped");
-        let r = resolved(false, "", &["--sleep", "2"]);
         let args = build_args(&r, "https://x.test/p", "/dl", "", None);
-        assert_eq!(args, ["--config-ignore", "-d", "/dl", "--ugoira", "mp4", "-o", "extractor.ugoira=true", "--sleep", "2", "https://x.test/p"]);
-        assert_eq!(args.last().unwrap(), "https://x.test/p", "the URL is always last");
+        assert_eq!(args[..3], ["--config-ignore", "-d", "/dl"]);
     }
 
     #[test]
     fn flat_folders_and_file_names_change_the_command_line() {
         let r = resolved(true, "{id}_{num}.{extension}", &[]);
         let args = build_args(&r, "https://x.test/p", "/dl", "", None);
-        assert_eq!(args, ["--config-ignore", "-D", "/dl", "-f", "{id}_{num}.{extension}", "--ugoira", "mp4", "-o", "extractor.ugoira=true", "https://x.test/p"]);
+        assert_eq!(args[..5], ["--config-ignore", "-D", "/dl", "-f", "{id}_{num}.{extension}"]);
     }
 
     #[test]
     fn the_menu_choice_decides_the_ugoira_format() {
         let r = resolved(false, "", &[]);
-        let fmt = |choice: &str| {
-            let args = build_args(&r, "https://x.test/p", "/dl", choice, None);
-            let i = args.iter().position(|a| a == "--ugoira").expect("always asks for an ugoira format");
-            args[i + 1].clone()
+        let ext = |choice: &str| {
+            let pps = converters(&build_args(&r, "https://x.test/p", "/dl", choice, None));
+            pps.iter().map(|p| p["extension"].as_str().unwrap().to_string()).collect::<Vec<_>>()
         };
-        assert_eq!(fmt(""), "mp4");
-        assert_eq!(fmt("video"), "mp4");
-        assert_eq!(fmt("gif"), "gif");
+        assert_eq!(ext(""), ["mp4"], "the setting (video, mp4 here)");
+        assert_eq!(ext("video"), ["mp4"]);
+        assert_eq!(ext("image"), ["png"], "APNG is saved as .png");
+        assert_eq!(ext("gif"), ["png"], "the older add-on's GIF entry means the animated image setting");
+        let mut gif = resolved(false, "", &[]);
+        gif.ugoira_image = "gif".into();
+        assert_eq!(converters(&build_args(&gif, "https://x.test/p", "/dl", "image", None))[0]["extension"], "gif");
     }
 
     #[test]
-    fn video_and_gif_ask_for_the_zip_so_the_finished_file_can_be_skipped() {
+    fn apng_is_full_colour_and_loops() {
         let r = resolved(false, "", &[]);
-        for choice in ["video", "gif"] {
+        let pp = &converters(&build_args(&r, "https://x.test/p", "/dl", "image", None))[0];
+        assert_eq!(pp["ffmpeg-args"], serde_json::json!(["-c:v", "apng", "-plays", "0", "-f", "apng"]));
+        assert_eq!(pp["repeat-last-frame"], false);
+        assert_eq!(pp["name"], "ugoira");
+        assert!(pp.get("filter").is_none());
+    }
+
+    #[test]
+    fn auto_makes_small_ones_an_image_and_the_rest_a_video() {
+        let mut r = resolved(false, "", &[]);
+        r.ugoira = "auto".into();
+        r.ugoira_video = "webm".into();
+        let pps = converters(&build_args(&r, "https://x.test/p", "/dl", "", None));
+        assert_eq!(pps.len(), 2);
+        assert_eq!(pps[0]["extension"], "png");
+        assert_eq!(pps[1]["extension"], "webm");
+        let small = pps[0]["filter"].as_str().unwrap();
+        assert!(small.contains("<= 500") && small.contains("<= 60"), "{small}");
+        assert_eq!(pps[1]["filter"].as_str().unwrap(), format!("not ({small})"), "exactly one of them runs");
+        // a menu choice still wins
+        assert_eq!(converters(&build_args(&r, "https://x.test/p", "/dl", "video", None)).len(), 1);
+    }
+
+    #[test]
+    fn converting_asks_for_the_zip_so_the_finished_file_can_be_skipped() {
+        let mut r = resolved(false, "", &[]);
+        for (ugoira, choice) in [("video", ""), ("video", "image"), ("auto", "")] {
+            r.ugoira = ugoira.into();
             let args = build_args(&r, "https://x.test/p", "/dl", choice, None);
-            let i = args.iter().position(|a| a == "-o").expect("the zip is asked for");
-            assert_eq!(args[i + 1], "extractor.ugoira=true");
-            assert!(i > args.iter().position(|a| a == "--ugoira").unwrap(), "after --ugoira, which would otherwise win");
+            let pp = args.iter().position(|a| a.starts_with("extractor.postprocessors=")).unwrap();
+            let zip = args.iter().position(|a| a == "extractor.ugoira=true").expect("the zip is asked for");
+            assert!(zip > pp);
+            assert!(!args.contains(&"--ugoira".to_string()), "no preset: it would ask for the frames");
         }
-        // keeping the frames as a ZIP stays a frame-by-frame download
-        let args = build_args(&resolved(false, "", &["--sleep", "1"]), "https://x.test/p", "/dl", "", None);
-        assert!(args.contains(&"extractor.ugoira=true".to_string()));
-        let mut zip = resolved(false, "", &[]);
-        zip.ugoira = "zip".into();
-        assert!(!build_args(&zip, "https://x.test/p", "/dl", "", None).contains(&"-o".to_string()));
+        // keeping the frames as a ZIP is gallery-dl's own --ugoira zip
+        r.ugoira = "zip".into();
+        let args = build_args(&r, "https://x.test/p", "/dl", "", None);
+        assert!(args.windows(2).any(|w| w == ["--ugoira", "zip"]));
+        assert!(!args.contains(&"-o".to_string()));
     }
 
     #[test]
     fn your_own_ugoira_flag_is_not_doubled() {
         for own in [vec!["--ugoira", "webm"], vec!["--ugoira=gif"]] {
             let r = resolved(false, "", &own);
-            let args = build_args(&r, "https://x.test/p", "/dl", "gif", None);
+            let args = build_args(&r, "https://x.test/p", "/dl", "image", None);
             assert_eq!(args.iter().filter(|a| a.starts_with("--ugoira")).count(), 1, "{args:?}");
+            assert!(!args.iter().any(|a| a.contains("postprocessors")));
         }
+    }
+
+    #[test]
+    fn ugoira_stages_are_announced_and_never_counted_as_files() {
+        assert_eq!(parse_line("NIFFLER|ugoira|download"), Line::Stage("Downloading the animation...".into()));
+        assert_eq!(parse_line("NIFFLER|ugoira|convert|apng|48"), Line::Stage("Making an APNG (48 frames)...".into()));
+        assert_eq!(parse_line("NIFFLER|ugoira|convert|webm|"), Line::Stage("Making a WebM...".into()));
+        let mut r = resolved(false, "", &[]);
+        r.ugoira = "auto".into();
+        let args = build_args(&r, "https://x.test/p", "/dl", "", None);
+        let pp = args.iter().find_map(|a| a.strip_prefix("extractor.postprocessors=")).unwrap();
+        let all: Vec<serde_json::Value> = serde_json::from_str(pp).unwrap();
+        let names: Vec<&str> = all.iter().map(|p| p["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["metadata", "metadata", "metadata", "ugoira", "ugoira"], "markers first, so they run before the converters");
+        assert_eq!(all[0]["event"], "prepare-after");
+        assert!(all[1]["filter"].as_str().unwrap().ends_with(&format!("({})", all[3]["filter"].as_str().unwrap())), "same filter as its converter");
     }
 
     #[test]

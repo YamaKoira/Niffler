@@ -63,7 +63,7 @@ pub fn parse_category(text: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.to_string())
 }
 
-/// ffmpeg turns Pixiv ugoira into video or GIF. Only needed for that.
+/// ffmpeg turns Pixiv ugoira into a video or an animated image. Only needed for that.
 pub fn ffmpeg_version() -> Option<String> {
     let settings = Settings::load().ok()?;
     let dir = settings.general.ffmpeg_dir.trim();

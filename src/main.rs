@@ -94,7 +94,7 @@ fn main() -> ExitCode {
 fn help() {
     println!("{}", build_label());
     println!();
-    println!("  niffler download <url> [--ugoira video|gif]   download now, with a live count");
+    println!("  niffler download <url> [--ugoira video|image]   download now, with a live count");
     println!("  niffler jobs             list downloads and their status");
     println!("  niffler kill <id>        stop a download (gallery-dl)");
     println!("  niffler clear            forget finished downloads");
@@ -112,9 +112,9 @@ fn parse_id(rest: &[String]) -> Result<u32, String> {
 
 fn cmd_download(rest: &[String]) -> Result<(), String> {
     let url = rest.first().ok_or("give a URL")?;
-    // optional: --ugoira video|gif (what to make of Pixiv ugoira; default = your setting)
+    // optional: --ugoira video|image (what to make of Pixiv ugoira; default = your setting)
     let ugoira = match rest.get(1).map(String::as_str) {
-        Some("--ugoira") => rest.get(2).map(String::as_str).ok_or("--ugoira needs video or gif")?,
+        Some("--ugoira") => rest.get(2).map(String::as_str).ok_or("--ugoira needs video or image")?,
         Some(other) => return Err(format!("unknown option {other}")),
         None => "",
     };

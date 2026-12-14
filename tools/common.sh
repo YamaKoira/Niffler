@@ -11,7 +11,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
 check_deps() {
     local mode="${1:-run}" pkgs=() notes=() optional=()
     have gallery-dl || pkgs+=(gallery-dl)
-    have ffmpeg || optional+=("ffmpeg (turns Pixiv ugoira into video or GIF): sudo pacman -S --needed ffmpeg")
+    have ffmpeg || optional+=("ffmpeg (turns Pixiv ugoira into a video or an animated image): sudo pacman -S --needed ffmpeg")
     if [ "$mode" = build ]; then
         if have cargo && cargo --version >/dev/null 2>&1; then
             :

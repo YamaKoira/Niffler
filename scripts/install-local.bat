@@ -13,7 +13,7 @@ rem    1. Copies niffler.exe from this folder into  %LOCALAPPDATA%\Niffler
 rem    2. Puts gallery-dl.exe and ffmpeg.exe into  %LOCALAPPDATA%\Niffler\bin  (copied from this
 rem       folder, or downloaded if missing: gallery-dl from the gallery-dl project's build
 rem       repository, checked against a fixed SHA-256 checksum; ffmpeg, which is only needed to
-rem       turn Pixiv ugoira into video or GIF, as the latest build, without a checksum)
+rem       turn Pixiv ugoira into a video or an animated image, as the latest build, without a checksum)
 rem    3. Tells Firefox where niffler.exe is: one registry key under
 rem       HKEY_CURRENT_USER plus a small .json file next to the exe.
 rem  No admin rights needed. Nothing else on your PC is changed.
@@ -108,7 +108,7 @@ echo       OK       ffmpeg.exe
 goto :ffmpeg_done
 :ffmpeg_skip
 echo       WARNING  ffmpeg.exe could not be installed. Everything works except turning
-echo                Pixiv ugoira into video or GIF. Put ffmpeg.exe in the same folder as this
+echo                Pixiv ugoira into a video or an animated image. Put ffmpeg.exe in the same folder as this
 echo                script and run the installer again to add it.
 del "%NF_DIR%\bin\_ffmpeg.zip" 2>nul
 :ffmpeg_done

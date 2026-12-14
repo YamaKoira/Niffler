@@ -45,20 +45,25 @@
       <div class="field">
         <span class="label">Pixiv ugoira</span>
         <span class="inline-fields">
-          <select id="ugoira" title="What a plain Download does with a Pixiv ugoira (an animation). The right-click menu can pick video or GIF for one download.">
+          <select id="ugoira" title="What a plain Download does with a Pixiv ugoira (an animation). Let Niffler decide: small ones (500 px and 60 frames at most) become an animated image, bigger ones a video. With any other choice the right-click menu on Pixiv can pick video or animated image for one download.">
+            <option value="auto">Let Niffler decide</option>
             <option value="video">Make a video</option>
-            <option value="gif">Make a GIF</option>
+            <option value="image">Make an animated image</option>
             <option value="zip">Keep the frames (ZIP)</option>
           </select>
-          <select id="ugoira-video" title="Which video format 'video' means. MP4 plays almost everywhere; WebM is smaller.">
-            <option value="mp4">MP4</option>
+          <select id="ugoira-video" title="Which video format a video is. WebM looks better (gallery-dl encodes it by quality); MP4 plays almost everywhere.">
             <option value="webm">WebM</option>
+            <option value="mp4">MP4</option>
+          </select>
+          <select id="ugoira-image" title="Which animated image. APNG keeps every colour and is saved as .png; GIF has 256 colours but plays everywhere.">
+            <option value="apng">APNG</option>
+            <option value="gif">GIF</option>
           </select>
         </span>
       </div>
       <details>
         <summary>Advanced</summary>
-        <label class="field"><span class="label">ffmpeg folder</span><input id="ffmpeg-dir" type="text" spellcheck="false" title="ffmpeg turns ugoira into video or GIF. Relative = next to Niffler; empty = look on PATH."></label>
+        <label class="field"><span class="label">ffmpeg folder</span><input id="ffmpeg-dir" type="text" spellcheck="false" title="ffmpeg turns ugoira into a video or an animated image. Relative = next to Niffler; empty = look on PATH."></label>
         <label class="field"><span class="label">gallery-dl program</span><input id="gallery-dl" type="text" spellcheck="false"></label>
         <p class="muted">Relative paths are relative to the Niffler folder; a bare name like <code>gallery-dl</code> is looked up on PATH.</p>
       </details>

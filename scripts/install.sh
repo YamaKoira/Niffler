@@ -67,7 +67,7 @@ else
     echo "      gallery-dl is not installed yet: install it before downloading."
 fi
 if have ffmpeg; then
-    echo "      ffmpeg found (used to turn Pixiv ugoira into video or GIF)"
+    echo "      ffmpeg found (used to turn Pixiv ugoira into a video or an animated image)"
 else
     echo "      ffmpeg is not installed. It is only needed for Pixiv ugoira: sudo pacman -S ffmpeg"
 fi

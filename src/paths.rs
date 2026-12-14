@@ -35,7 +35,7 @@ pub const GALLERY_DL_WINDOWS: &str = r"bin\gallery-dl.exe";
 pub const GALLERY_DL_LINUX: &str = "gallery-dl";
 pub const GALLERY_DL_SETTING: &str = if cfg!(windows) { GALLERY_DL_WINDOWS } else { GALLERY_DL_LINUX };
 
-/// Where ffmpeg lives (it turns Pixiv ugoira into video or GIF). On Windows the installer puts it
+/// Where ffmpeg lives (it turns Pixiv ugoira into a video or an animated image). On Windows the installer puts it
 /// next to gallery-dl; on Linux it comes from the package manager, so an empty value means "on PATH".
 pub const FFMPEG_DIR_SETTING: &str = if cfg!(windows) { "bin" } else { "" };
 

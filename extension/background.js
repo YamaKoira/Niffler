@@ -93,7 +93,7 @@ function pokeYarn() {
 
 const MENU = {
   "niffler-download": { title: "Download with Niffler", ugoira: "" }, // your default: Settings
-  "niffler-ugoira-gif": { title: "Download, ugoira as GIF", ugoira: "gif", pixivOnly: true },
+  "niffler-ugoira-image": { title: "Download, ugoira as animated image", ugoira: "image", pixivOnly: true },
   "niffler-ugoira-video": { title: "Download, ugoira as video", ugoira: "video", pixivOnly: true },
 };
 const PIXIV_PAGES = ["*://*.pixiv.net/*"]; // also matches pixiv.net itself
@@ -135,8 +135,33 @@ browser.contextMenus.removeAll().then(() => {
     if (entry.pixivOnly) item.documentUrlPatterns = PIXIV_PAGES;
     browser.contextMenus.create(item);
   }
+  syncMenu();
 });
 browser.contextMenus.onClicked.addListener(onMenuClick);
+
+// With "Let Niffler decide" for Pixiv there is nothing to pick, so only "Download with Niffler" is shown.
+// Asked again after the settings page saves, and each time the menu opens on Pixiv (settings.toml may
+// have been edited by hand). A core too old to answer keeps the entries.
+let ugoiraEntriesShown = true;
+async function syncMenu() {
+  let auto = false;
+  try {
+    const reply = await host({ type: "menu" });
+    auto = !!(reply && reply.ok && reply.ugoira_auto);
+  } catch (_) {}
+  if (ugoiraEntriesShown === !auto) return false;
+  ugoiraEntriesShown = !auto;
+  for (const [id, entry] of Object.entries(MENU)) {
+    if (entry.ugoira) await browser.contextMenus.update(id, { visible: !auto }).catch(() => {});
+  }
+  return true;
+}
+if (browser.contextMenus.onShown) {
+  browser.contextMenus.onShown.addListener(async (info) => {
+    if (!/^https?:\/\/([^/]*\.)?pixiv\.net\//i.test(info.pageUrl || "")) return;
+    if (await syncMenu()) browser.contextMenus.refresh();
+  });
+}
 
 // Pixiv login (see pixiv-login.js). The settings page shows the result.
 const pixivLogin = PixivLogin.create({
@@ -150,6 +175,7 @@ browser.tabs.onRemoved.addListener((tabId) => pixivLogin.tabClosed(tabId));
 browser.runtime.onMessage.addListener((msg) => {
   if (!msg) return;
   if (msg.type === "refresh") refresh();
+  if (msg.type === "settings_saved") syncMenu();
   if (msg.type === "pixiv_login_start") return pixivLogin.start();
   if (msg.type === "pixiv_login_cancel") return pixivLogin.cancel().then(() => ({ ok: true }));
 });

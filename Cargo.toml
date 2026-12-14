@@ -1,6 +1,6 @@
 [package]
 name = "niffler"
-version = "0.5.9"
+version = "0.6.1"
 edition = "2021"
 
 [dependencies]

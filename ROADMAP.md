@@ -2,6 +2,15 @@
 
 Small releases. Done releases first (newest on top), then what's agreed, later ideas and dropped ones.
 
+## 0.6.1 — Ugoira progress (done)
+- The popup no longer sits at "Looking for files..." while an ugoira downloads and converts: it says "Downloading the animation..." and then "Making an APNG (48 frames)..." / "Making a WebM (...)" (after other files: "3 so far... · Making ..."). gallery-dl prints nothing meanwhile, so Niffler adds small gallery-dl "metadata" print steps that write a `NIFFLER|ugoira|...` line: one when the zip starts downloading (after the check for a finished file, so skipped ones stay quiet), and one per converter with that converter's filter, so only the one that really runs speaks. These lines are never counted as files. Tested with a fake Pixiv ugoira through real gallery-dl.
+
+## 0.6.0 — Let Niffler decide (done)
+- Settings > Pixiv ugoira: new default *Let Niffler decide*: a small ugoira (at most 500 px on its longest side and 60 frames) becomes an animated image, anything bigger a video. The limits are `ugoira_small_size` / `ugoira_small_frames` in settings.toml (no field on the page). Done with two gallery-dl converters, each with a filter, so exactly one runs; skipping finished files works as before (tested with a fake Pixiv ugoira through real gallery-dl and ffmpeg: small -> .png, large -> .webm, both skipped on the next run).
+- Animated image: APNG (default; full colour, loops, saved as .png) or GIF. "Make a GIF" is now "Make an animated image"; `gif` in settings.toml still works and means that.
+- Video default is now WebM (VP9 by quality) instead of MP4 (5 Mbit/s).
+- Right-click menu: with *Let Niffler decide* for Pixiv (a Pixiv site rule counts) only "Download with Niffler" is shown, on Pixiv too. Otherwise Pixiv pages also get "Download, ugoira as animated image" / "... as video". The add-on asks the core (`menu`); an older core keeps the entries.
+
 ## 0.5.5 — Tell when the core is behind (done)
 - An add-on newer than its core no longer sends mixed signals. A core from before the Yile setting doesn't answer about Yile at all, and the add-on used to read that as "not installed". Now the Status tab and the settings page say "the core is too old for this (update it)", and the Core row gets an "older than the add-on" tag whenever the core's version is lower than the add-on's. Seen after signing the new add-on but before installing the new core, and in a settings tab that was still open from before the core update (each question starts the installed core fresh, so the popup was already right). The core's version is bumped with the add-on's, so the tag only shows when the core is really behind.
 

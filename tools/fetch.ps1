@@ -22,7 +22,7 @@ if (-not (Test-Path $gdl)) {
     }
     Move-Item -Force $part $gdl
 }
-# ffmpeg is only needed to turn Pixiv ugoira (animations) into video or GIF. It is the same
+# ffmpeg is only needed to turn Pixiv ugoira (animations) into a video or an animated image. It is the same
 # build Reynard uses; unlike gallery-dl it is the latest one, so there is no fixed checksum.
 $ffmpeg = Join-Path $Bin "ffmpeg.exe"
 if (-not (Test-Path $ffmpeg)) {

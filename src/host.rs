@@ -43,12 +43,23 @@ pub fn run(yarn: bool) {
     }
 }
 
+/// Whether a plain Download decides by itself what a Pixiv ugoira becomes (a site rule for Pixiv counts).
+fn pixiv_ugoira_auto(s: &Settings) -> bool {
+    s.resolve("https://www.pixiv.net/en/artworks/1").ugoira == "auto"
+}
+
 fn handle(msg: &Value) -> Value {
     match msg["type"].as_str() {
         Some("ping") => json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}),
+        // What the right-click menu offers on Pixiv: with "Let Niffler decide" (auto) for Pixiv
+        // links there is nothing to pick, so the ugoira entries are hidden.
+        Some("menu") => match Settings::load() {
+            Ok(s) => json!({"ok": true, "ugoira_auto": pixiv_ugoira_auto(&s)}),
+            Err(e) => json!({"ok": false, "error": e}),
+        },
         Some("download") => {
             let url = msg["url"].as_str().unwrap_or("");
-            // what the menu picked for Pixiv ugoira: "video", "gif", or nothing = the default
+            // what the menu picked for Pixiv ugoira: "video", "image" ("gif" from older add-ons), or nothing = the default
             let ugoira = msg["ugoira"].as_str().unwrap_or("");
             match jobs::start(url, ugoira) {
                 Err(e) => json!({"ok": false, "error": e}),
@@ -296,7 +307,7 @@ mod tests {
     fn download_refuses_an_unknown_ugoira_choice_and_tokens_need_a_site() {
         let r = handle(&json!({"type": "download", "url": "https://x.test/a", "ugoira": "avi"}));
         assert_eq!(r["ok"], false);
-        assert_eq!(r["error"], "ugoira must be video or gif");
+        assert_eq!(r["error"], "ugoira must be video or image");
         for msg in [json!({"type": "save_token"}), json!({"type": "save_token", "site": "pixiv"}), json!({"type": "save_token", "token": "x"})] {
             assert_eq!(handle(&msg)["error"], "missing site or token");
         }
@@ -373,5 +384,18 @@ mod tests {
         assert_eq!(reveal_target(&job), Ok((dir.clone(), false)), "nothing saved yet");
         let _ = std::fs::remove_dir_all(&dir);
         assert!(reveal_target(&job).is_err(), "folder gone too");
+    }
+
+    #[test]
+    fn the_menu_hides_the_ugoira_entries_when_niffler_decides_for_pixiv() {
+        let mut s = Settings::default();
+        assert!(pixiv_ugoira_auto(&s), "the default decides by itself");
+        s.general.ugoira = "video".into();
+        assert!(!pixiv_ugoira_auto(&s));
+        let mut rule = settings::Site::default();
+        rule.patterns = vec!["*pixiv.net*".into()];
+        rule.ugoira = "auto".into();
+        s.site = vec![rule];
+        assert!(pixiv_ugoira_auto(&s), "a Pixiv rule counts");
     }
 }
