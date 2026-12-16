@@ -6,7 +6,7 @@ use crate::paths;
 use crate::settings::{Resolved, Settings, Ugoira};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
@@ -65,12 +65,45 @@ fn read_history() -> History {
         .unwrap_or_default()
 }
 
+/// The read inside the lock. A history that exists but can't be read right now (a virus
+/// scanner holding it, a half-finished replace) is tried again instead of being taken as
+/// empty, which would write an empty history back and lose every job. One that stays
+/// unreadable is kept aside as history.json.bad, never silently overwritten.
+fn read_history_locked() -> History {
+    let path = history_path();
+    for _ in 0..20 {
+        match fs::read_to_string(&path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return History::default(),
+            Ok(t) => match serde_json::from_str(&t) {
+                Ok(h) => return h,
+                Err(_) if t.trim().is_empty() => {}
+                Err(_) => break, // really broken, not just busy
+            },
+            Err(_) => {}
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    if path.exists() {
+        paths::log("history.json could not be read; kept as history.json.bad and started a new one");
+        let _ = fs::rename(&path, path.with_extension("json.bad"));
+    }
+    History::default()
+}
+
 fn write_history(h: &History) {
     let path = history_path();
     let tmp = path.with_extension("json.tmp");
     if let Ok(text) = serde_json::to_string_pretty(h) {
         if fs::write(&tmp, text).is_ok() {
-            let _ = fs::rename(&tmp, &path);
+            // Windows refuses to replace a file someone has open without sharing; try a few times.
+            for _ in 0..20 {
+                if fs::rename(&tmp, &path).is_ok() {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(25));
+            }
+            paths::log("could not update history.json (in use?)");
+            let _ = fs::remove_file(&tmp);
         }
     }
 }
@@ -89,13 +122,13 @@ fn with_history<R>(f: impl FnOnce(&mut History) -> R) -> R {
             .and_then(|m| m.modified())
             .ok()
             .and_then(|t| t.elapsed().ok())
-            .map_or(false, |age| age > Duration::from_secs(10));
+            .is_some_and(|age| age > Duration::from_secs(10));
         if stale || started.elapsed() > Duration::from_secs(3) {
             let _ = fs::remove_file(&lock); // left behind by a crash
         }
         thread::sleep(Duration::from_millis(25));
     }
-    let mut history = read_history();
+    let mut history = read_history_locked();
     let result = f(&mut history);
     write_history(&history);
     let _ = fs::remove_file(&lock);
@@ -628,9 +661,11 @@ fn execute(id: u32, mut cmd: Command, tool: &Path, verbose: bool) -> Result<Atte
     let (mut first_saved, mut first_skipped) = (String::new(), String::new());
     let mut last_write = Instant::now() - Duration::from_secs(5);
     read_lines(stdout, |line| {
+        let mut first_new_now = false;
         match parse_line(line) {
             Line::Saved(path) => {
                 saved += 1;
+                first_new_now = saved == 1;
                 if first_saved.is_empty() {
                     first_saved = path.clone();
                 }
@@ -660,7 +695,7 @@ fn execute(id: u32, mut cmd: Command, tool: &Path, verbose: bool) -> Result<Atte
             let _ = std::io::stdout().flush();
         }
         // at most one history write a second, but the very first file (and the first new one) shows up at once
-        if saved + skipped == 1 || saved == 1 || last_write.elapsed() >= Duration::from_secs(1) {
+        if saved + skipped == 1 || first_new_now || last_write.elapsed() >= Duration::from_secs(1) {
             last_write = Instant::now();
             let (s, k, l) = (saved, skipped, last.clone());
             let f = first_file(&first_saved, &first_skipped);
@@ -680,7 +715,7 @@ fn execute(id: u32, mut cmd: Command, tool: &Path, verbose: bool) -> Result<Atte
     let status = child.wait().ok();
     let err_lines = err_thread.join().unwrap_or_default();
     Ok(Attempt {
-        success: status.map_or(false, |s| s.success()),
+        success: status.is_some_and(|s| s.success()),
         code: status.and_then(|s| s.code()),
         err_lines,
         saved,

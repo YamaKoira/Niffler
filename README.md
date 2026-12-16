@@ -5,7 +5,7 @@ Right-click anything shiny and Niffler collects the whole gallery with
 a Firefox add-on plus a small Rust program (`niffler`) that Firefox starts through native messaging.
 Windows and Arch Linux. Firefox only for now.
 
-Version 0.6.1: right-click download, a live count, Open and Folder buttons, a settings page with general settings and per-site rules, and Pixiv support (login, and ugoira as a video or an animated image, picked by size unless you choose).
+Version 0.6.2: right-click download, a live count, Open and Folder buttons, a settings page with general settings and per-site rules, and Pixiv support (login, and ugoira as a video or an animated image, picked by size unless you choose).
 
 ## What it does
 

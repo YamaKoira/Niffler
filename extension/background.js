@@ -98,6 +98,13 @@ const MENU = {
 };
 const PIXIV_PAGES = ["*://*.pixiv.net/*"]; // also matches pixiv.net itself
 
+// Shows the error for a while, then lets the icon settle. Replaces any pending check, so a
+// running download's next look can't come in between and two loops never run at once.
+function clearFlashIn(ms) {
+  clearTimeout(timer);
+  timer = setTimeout(() => { flashError = null; refresh(); }, ms);
+}
+
 async function onMenuClick(info) {
   const choice = MENU[info.menuItemId];
   if (!choice) return;
@@ -106,7 +113,7 @@ async function onMenuClick(info) {
   if (!url) {
     flashError = "there is no web address to download here.";
     setIcon("error", "Niffler: " + flashError);
-    timer = setTimeout(() => { flashError = null; refresh(); }, 6000);
+    clearFlashIn(6000);
     return;
   }
   setIcon("active", "Niffler: starting...");
@@ -115,14 +122,14 @@ async function onMenuClick(info) {
     if (!reply || !reply.ok) {
       flashError = (reply && reply.error) || "the core did not accept the download";
       setIcon("error", "Niffler: " + flashError);
-      timer = setTimeout(() => { flashError = null; refresh(); }, 8000);
+      clearFlashIn(8000);
       return;
     }
     pokeYarn();
   } catch (e) {
     flashError = "cannot reach the core. Run install-local.bat (or ./install.sh).";
     setIcon("error", "Niffler: " + flashError);
-    timer = setTimeout(() => { flashError = null; refresh(); }, 8000);
+    clearFlashIn(8000);
     return;
   }
   refresh();
