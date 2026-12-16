@@ -5,7 +5,7 @@ Right-click anything shiny and Niffler collects the whole gallery with
 a Firefox add-on plus a small Rust program (`niffler`) that Firefox starts through native messaging.
 Windows and Arch Linux. Firefox only for now.
 
-Version 0.6.2: right-click download, a live count, Open and Folder buttons, a settings page with general settings and per-site rules, and Pixiv support (login, and ugoira as a video or an animated image, picked by size unless you choose).
+Version 0.6.3: right-click download, a live count, Open and Folder buttons, a settings page with general settings and per-site rules, and Pixiv support (login, and ugoira as a video or an animated image, picked by size unless you choose).
 
 ## What it does
 
@@ -24,6 +24,9 @@ Version 0.6.2: right-click download, a live count, Open and Folder buttons, a se
   download a Pixiv ugoira as an animated image, change your mind, and download it as a video too: both files end up side by
   side. Everything downloads straight into the folder; there is no staging folder.
 - **Toolbar icon states.** idle (grey), active (orange), done (green), error (red).
+- **Retry** on a failed or cancelled download starts it again with today's settings (files you already have are
+  skipped) and replaces the entry. The folder line shows where the files really went, gallery-dl's own sub-folders
+  included, and a *RULE* badge says one of your site rules was used (hover it to see which).
 - **Cancel** stops gallery-dl and everything it started. **Open** opens the first file of the download with its own program
   (the first new one; if you had them all, the first of those), so you can start browsing at once, and it works while the
   rest is still arriving. **Folder** shows the last saved file in its folder: in Explorer, or in

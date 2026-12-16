@@ -20,6 +20,8 @@ pub struct Job {
     pub id: u32,
     pub url: String,
     pub dir: String,
+    /// The pattern of the per-site rule that matched ("" = none, the general settings).
+    pub rule: String,
     /// What was picked in the menu for Pixiv ugoira: "video", "image" ("gif" from older add-ons), or "" = the default for this link.
     pub ugoira: String,
     /// queued | running | done | error | cancelled
@@ -143,10 +145,10 @@ pub fn get(id: u32) -> Option<Job> {
     read_history().jobs.into_iter().find(|j| j.id == id)
 }
 
-fn create(url: &str, dir: &str, ugoira: &str) -> Job {
+fn create(url: &str, dir: &str, rule: &str, ugoira: &str) -> Job {
     with_history(|h| {
         h.next_id = h.next_id.max(1);
-        let job = Job { id: h.next_id, url: url.into(), dir: dir.into(), ugoira: ugoira.into(), status: "queued".into(), ..Job::default() };
+        let job = Job { id: h.next_id, url: url.into(), dir: dir.into(), rule: rule.into(), ugoira: ugoira.into(), status: "queued".into(), ..Job::default() };
         h.next_id += 1;
         h.jobs.push(job.clone());
         if h.jobs.len() > MAX_HISTORY {
@@ -195,7 +197,21 @@ pub fn start(url: &str, ugoira: &str) -> Result<Started, String> {
         return Err("ugoira must be video or image".into());
     }
     let settings = Settings::load().map_err(|e| format!("settings.toml: {e}"))?;
-    Ok(Started { job: create(url, &settings.resolve(url).dir, ugoira) })
+    let r = settings.resolve(url);
+    Ok(Started { job: create(url, &r.dir, r.matched.as_deref().unwrap_or(""), ugoira) })
+}
+
+/// The Retry button: starts a failed or cancelled download again (same link, same ugoira
+/// choice, today's settings) and takes the old one off the list, so it is replaced rather
+/// than doubled. Files you already have are skipped as usual. The caller runs the new job.
+pub fn retry(id: u32) -> Result<Started, String> {
+    let old = get(id).ok_or_else(|| format!("no job #{id}"))?;
+    if old.status != "error" && old.status != "cancelled" {
+        return Err(format!("job #{id} is {}, only a failed or cancelled download can be retried", old.status));
+    }
+    let started = start(&old.url, &old.ugoira)?;
+    with_history(|h| h.jobs.retain(|j| j.id != id));
+    Ok(started)
 }
 
 /// Kill = stop gallery-dl *and* everything it started.

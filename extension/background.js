@@ -32,18 +32,24 @@ function setIcon(state, title, badge) {
   browser.browserAction.setBadgeText({ text: badge || "" });
 }
 
+// While something runs the icon asks every 1.5 seconds, over one open line to the core. It is
+// closed again once all is quiet, so no core process is left waiting.
+const line = nativeLine(NATIVE_HOST);
+
 // Looks at the job list and shows the right icon. Keeps checking while something is running.
 async function refresh() {
   clearTimeout(timer);
   timer = null;
   let reply;
   try {
-    reply = await host({ type: "jobs" });
+    reply = await line.ask({ type: "jobs" });
   } catch (e) {
+    line.close();
     setIcon("error", "Niffler: cannot reach the core. Run install-local.bat (or ./install.sh).");
     return;
   }
   if (!reply || !reply.ok) {
+    line.close();
     setIcon("error", "Niffler: " + ((reply && reply.error) || "no answer from the core"));
     return;
   }
@@ -69,6 +75,7 @@ async function refresh() {
     setIcon("error", "Niffler: " + (finished.error || "the download failed"));
   } else {
     setIcon("idle", "Niffler");
+    line.close();
     return;
   }
   timer = setTimeout(refresh, 4000); // come back and let the icon settle to idle

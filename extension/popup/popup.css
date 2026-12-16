@@ -31,6 +31,7 @@ body { width: 340px; padding: 6px; }
 .pill.blue { background: var(--blue); color: #fff; }
 .pill.green { background: #1d3328; color: #6fdc9f; }
 .pill.red { background: #3a1f1f; color: #ff9b9b; }
+.pill.rule { background: transparent; color: #b4b4bd; border: 1px solid #55555f; line-height: 13px; font-weight: 600; }
 .pill.grey { background: #33333a; color: #b4b4bd; }
 .pill.kind { border: 1px solid; line-height: 13px; }
 .pill.kind.video { color: #b39dff; border-color: #7a5fd6; background: #1f1a36; }

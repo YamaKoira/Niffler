@@ -2,6 +2,9 @@
 // Laid out like Reynard's popup: Downloads, Status, Settings (opens the settings page).
 const $ = (sel) => document.querySelector(sel);
 const send = (msg) => browser.runtime.sendNativeMessage(NATIVE_HOST, msg);
+// The list refreshes every second while the popup is open: over one open line to the core
+// (it closes by itself with the popup).
+const line = nativeLine(NATIVE_HOST);
 const DEV = NATIVE_LABEL.includes("(dev)");
 
 // Small DOM helper. Text always goes in as text nodes, never as HTML, because
@@ -90,17 +93,21 @@ function card(job) {
   if (job.first) buttons.push(mini("Open", "", "Open the first file", () => act({ type: "open", id: job.id }, "Opening...")));
   if (active) buttons.push(mini("Cancel", "danger", "Stop this download", () => act({ type: "kill", id: job.id })));
   else buttons.push(mini("Folder", "", "Show the last file in its folder", () => act({ type: "reveal", id: job.id }, "Opening the folder...")));
+  if (job.status === "error" || job.status === "cancelled") {
+    buttons.push(mini("Retry", "", "Start this download again (it replaces this entry; files you have are skipped)", () => act({ type: "retry", id: job.id }, "Starting again...")));
+  }
 
   const kids = [
     el(
       "div",
       { class: "row" },
       el("span", { class: "site", title: siteName(job.url) }, siteName(job.url)),
+      job.rule ? el("span", { class: "pill rule", title: `Your site rule for ${job.rule} was used` }, "RULE") : null,
       el("span", { class: `pill ${color}` }, label),
       ...buttons
     ),
     el("div", { class: "line", title: job.url }, job.url),
-    el("div", { class: "line", title: job.dir }, job.dir),
+    folderLine(job),
   ];
   if (active) {
     // gallery-dl doesn't know a gallery's size in advance: a moving bar and a count, no percentage.
@@ -113,6 +120,22 @@ function card(job) {
   }
   if (job.note) kids.push(el("div", { class: "prog", title: job.note }, job.note));
   return el("div", { class: `card ${color}` }, ...kids);
+}
+
+// Where the files went. gallery-dl adds its own sub-folders (site, artist ...), so once a file
+// is in, its own folder is shown rather than the base folder. A long path keeps its end, which
+// is the part that tells folders apart; the whole path is in the tooltip.
+function folderLine(job) {
+  const file = job.first || job.last;
+  const cut = file ? Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\")) : -1;
+  const path = cut > 0 ? file.slice(0, cut) : job.dir;
+  return el("div", { class: "line folder", title: path }, shortPath(path));
+}
+
+function shortPath(path, keep = 3) {
+  const sep = path.includes("\\") ? "\\" : "/";
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  return parts.length > keep + 1 ? "…" + sep + parts.slice(-keep).join(sep) : path;
 }
 
 function renderJobs(jobs) {
@@ -128,7 +151,7 @@ async function refresh() {
   if (refreshing) return;
   refreshing = true;
   try {
-    const reply = await send({ type: "jobs" });
+    const reply = await line.ask({ type: "jobs" });
     if (!reply || !reply.ok) throw new Error((reply && reply.error) || "no answer");
     const json = JSON.stringify(reply.jobs);
     if (json !== lastJobs) {
