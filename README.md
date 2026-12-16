@@ -37,7 +37,7 @@ Version 0.6.3: right-click download, a live count, Open and Folder buttons, a se
   like Reynard's.
 - Downloads keep running if you close Firefox.
 
-Not yet: Pixiv artist pages, Chrome.
+Not yet: Chrome, likely never. If you somehow got here and want it, say please in your issue ticket. 
 
 ## Settings
 
