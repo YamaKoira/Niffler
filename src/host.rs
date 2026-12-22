@@ -25,7 +25,11 @@ pub fn run(yarn: bool) {
         if stdin.read_exact(&mut len_buf).is_err() {
             break; // Firefox closed the pipe
         }
-        let mut msg = vec![0u8; u32::from_ne_bytes(len_buf) as usize];
+        let len = u32::from_ne_bytes(len_buf) as usize;
+        if len > 64 << 20 {
+            break; // nothing the add-on sends comes near this: the line is out of step
+        }
+        let mut msg = vec![0u8; len];
         if stdin.read_exact(&mut msg).is_err() {
             break;
         }
@@ -65,7 +69,10 @@ fn handle(msg: &Value) -> Value {
                 Err(e) => json!({"ok": false, "error": e}),
                 Ok(started) => match spawn_runner(started.job.id) {
                     Ok(()) => json!({"ok": true, "id": started.job.id, "dir": started.job.dir}),
-                    Err(e) => json!({"ok": false, "error": format!("could not start the download: {e}")}),
+                    Err(e) => {
+                        jobs::could_not_start(started.job.id, &e.to_string());
+                        json!({"ok": false, "error": format!("could not start the download: {e}")})
+                    }
                 },
             }
         }
@@ -80,7 +87,10 @@ fn handle(msg: &Value) -> Value {
             Err(e) => json!({"ok": false, "error": e}),
             Ok(started) => match spawn_runner(started.job.id) {
                 Ok(()) => json!({"ok": true, "id": started.job.id}),
-                Err(e) => json!({"ok": false, "error": format!("could not start the download: {e}")}),
+                Err(e) => {
+                        jobs::could_not_start(started.job.id, &e.to_string());
+                        json!({"ok": false, "error": format!("could not start the download: {e}")})
+                    }
             },
         },
         Some("kill") => match job_id(msg) {

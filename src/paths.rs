@@ -150,7 +150,12 @@ pub fn resolve_tool(p: &str) -> PathBuf {
 pub fn log(msg: &str) {
     let dir = data_dir();
     let _ = fs::create_dir_all(&dir);
-    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(dir.join("niffler.log")) {
+    let path = dir.join("niffler.log");
+    // Kept from growing for good: past 1 MB the old one is set aside (replacing the one before it).
+    if fs::metadata(&path).is_ok_and(|m| m.len() > 1 << 20) {
+        let _ = fs::rename(&path, dir.join("niffler.old.log"));
+    }
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&path) {
         let _ = writeln!(f, "{msg}");
     }
 }
@@ -200,7 +205,8 @@ mod tests {
 
     #[test]
     fn folders_are_absolute_or_relative_to_the_niffler_folder() {
-        assert_eq!(resolve_dir("/opt/ffmpeg"), PathBuf::from("/opt/ffmpeg"));
+        let whole = if cfg!(windows) { r"C:\ffmpeg\bin" } else { "/opt/ffmpeg" };
+        assert_eq!(resolve_dir(whole), PathBuf::from(whole));
         assert_eq!(resolve_dir("bin"), exe_dir().join("bin"));
     }
 

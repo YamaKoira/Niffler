@@ -1,7 +1,9 @@
 [package]
 name = "niffler"
-version = "0.6.3"
+version = "0.6.4"
 edition = "2021"
+# File locks (std::fs::File::lock).
+rust-version = "1.89"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

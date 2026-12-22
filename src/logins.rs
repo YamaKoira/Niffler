@@ -148,28 +148,44 @@ fn read_conf() -> String {
     fs::read_to_string(paths::gallery_conf_path()).unwrap_or_default()
 }
 
+/// For changing it: a file that's there but can't be read right now must not be taken as empty, or saving one login
+/// would throw away all the others (and everything else in it).
+fn conf_for_change() -> Result<String, String> {
+    let path = paths::gallery_conf_path();
+    match fs::read_to_string(&path) {
+        Ok(t) => Ok(t),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(format!("cannot read {}: {e}", path.display())),
+    }
+}
+
 fn write_conf(text: &str) -> Result<(), String> {
     let path = paths::gallery_conf_path();
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
     let tmp = path.with_extension("conf.tmp");
-    fs::write(&tmp, text).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+    let _ = fs::remove_file(&tmp); // (so the mode below counts)
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
     #[cfg(unix)]
     {
-        // a login is a secret: only you may read this file
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+        // a login is a secret: only you may read this file, from the first moment on
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
     }
+    opts.open(&tmp)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()))
+        .map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
     fs::rename(&tmp, &path).map_err(|e| format!("cannot replace {}: {e}", path.display()))
 }
 
 pub fn save_token(site: &str, token: &str) -> Result<(), String> {
-    write_conf(&set_token(&read_conf(), site, token)?)
+    write_conf(&set_token(&conf_for_change()?, site, token)?)
 }
 
 pub fn remove_token(site: &str) -> Result<(), String> {
-    write_conf(&clear_token(&read_conf(), site)?)
+    write_conf(&clear_token(&conf_for_change()?, site)?)
 }
 
 pub fn logged_in(site: &str) -> bool {
@@ -177,11 +193,11 @@ pub fn logged_in(site: &str) -> bool {
 }
 
 pub fn save_api_keys(site: &str, values: &Map<String, Value>) -> Result<(), String> {
-    write_conf(&set_api_keys(&read_conf(), site, values)?)
+    write_conf(&set_api_keys(&conf_for_change()?, site, values)?)
 }
 
 pub fn remove_api_keys(site: &str) -> Result<(), String> {
-    write_conf(&clear_api_keys(&read_conf(), site)?)
+    write_conf(&clear_api_keys(&conf_for_change()?, site)?)
 }
 
 pub fn api_account_of(site: &str) -> Option<String> {

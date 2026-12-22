@@ -1,6 +1,10 @@
 //! Download jobs: creating them, running gallery-dl, counting what it saves, killing it,
 //! remembering history. History lives in data\history.json. Several Niffler processes can
 //! touch it at once (one per running download), so every change goes through a lock file.
+//!
+//! A running download also holds a lock of its own (data\job-N.alive). The system lets go of it when that
+//! process ends, however it ends, so a download cut off by a restart or a crash is noticed and doesn't stay
+//! "downloading" for good.
 
 use crate::paths;
 use crate::settings::{Resolved, Settings, Ugoira};
@@ -39,6 +43,8 @@ pub struct Job {
     /// A friendly remark on a finished download (nothing new, nothing found).
     pub note: String,
     pub pid: u32,
+    /// When it was put in the list (0 in old history).
+    pub queued: u64,
     pub started: u64,
     pub finished: u64,
 }
@@ -60,11 +66,22 @@ fn history_path() -> PathBuf {
     paths::data_dir().join("history.json")
 }
 
+/// For looking only. Being replaced this very moment (another download reporting its progress) can make it
+/// unreadable for an instant: tried again a few times, so a job is never "not there" by accident.
 fn read_history() -> History {
-    fs::read_to_string(history_path())
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
+    for _ in 0..8 {
+        match fs::read_to_string(history_path()) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => break,
+            Ok(t) => {
+                if let Ok(h) = serde_json::from_str(&t) {
+                    return h;
+                }
+            }
+            Err(_) => {}
+        }
+        thread::sleep(Duration::from_millis(15));
+    }
+    History::default()
 }
 
 /// The read inside the lock. A history that exists but can't be read right now (a virus
@@ -114,31 +131,104 @@ fn write_history(h: &History) {
 fn with_history<R>(f: impl FnOnce(&mut History) -> R) -> R {
     let dir = paths::data_dir();
     let _ = fs::create_dir_all(&dir);
-    let lock = dir.join("history.lock");
-    let started = Instant::now();
-    loop {
-        if OpenOptions::new().write(true).create_new(true).open(&lock).is_ok() {
-            break;
-        }
-        let stale = fs::metadata(&lock)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.elapsed().ok())
-            .is_some_and(|age| age > Duration::from_secs(10));
-        if stale || started.elapsed() > Duration::from_secs(3) {
-            let _ = fs::remove_file(&lock); // left behind by a crash
-        }
-        thread::sleep(Duration::from_millis(25));
+    // A lock of the system's own: it waits as long as it has to (a sleeping hard disk takes seconds to answer, and
+    // giving up then would lose the other one's change) and can't be left behind by a crash.
+    let lock = open_lock(&dir.join("history.oslock"));
+    if let Ok(l) = &lock {
+        let _ = l.lock();
     }
     let mut history = read_history_locked();
     let result = f(&mut history);
     write_history(&history);
-    let _ = fs::remove_file(&lock);
+    drop(lock);
     result
 }
 
+fn open_lock(path: &Path) -> io::Result<fs::File> {
+    OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)
+}
+
+/// The jobs, newest last. Ones whose process is gone are marked as failed first.
 pub fn list() -> Vec<Job> {
-    read_history().jobs
+    let jobs = read_history().jobs;
+    if !jobs.iter().any(is_lost) {
+        return jobs;
+    }
+    with_history(|h| {
+        for j in h.jobs.iter_mut().filter(|j| is_lost(j)) {
+            j.status = "error".into();
+            j.error = CUT_OFF.into();
+            j.pid = 0;
+            j.finished = now();
+        }
+        h.jobs.clone()
+    })
+}
+
+// ---------- is it really still going? ----------
+
+const CUT_OFF: &str = "This download was cut off before it was done (the computer was shut down or restarted, or Niffler was stopped). Retry starts it again.";
+/// How long a job may wait for its process to start.
+const START_WITHIN: u64 = 60;
+
+fn alive_path(id: u32) -> PathBuf {
+    paths::data_dir().join(format!("job-{id}.alive"))
+}
+
+/// Held by the process that runs a download, from start to end.
+struct Alive(fs::File, PathBuf);
+
+impl Alive {
+    fn hold(id: u32) -> Option<Alive> {
+        let _ = fs::create_dir_all(paths::data_dir());
+        let path = alive_path(id);
+        let file = open_lock(&path).ok()?;
+        file.lock().ok()?;
+        Some(Alive(file, path))
+    }
+}
+
+impl Drop for Alive {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.1);
+        let _ = self.0.unlock();
+    }
+}
+
+/// Whether the process that runs this job is still there.
+fn runner_alive(id: u32) -> bool {
+    match OpenOptions::new().read(true).write(true).open(alive_path(id)) {
+        Err(e) => e.kind() != io::ErrorKind::NotFound,
+        Ok(f) => f.try_lock().is_err(),
+    }
+}
+
+/// Lock files left behind by downloads that were cut off.
+fn sweep_locks(mine: u32) {
+    let Ok(rd) = fs::read_dir(paths::data_dir()) else { return };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let id = name.strip_prefix("job-").and_then(|n| n.strip_suffix(".alive")).and_then(|n| n.parse::<u32>().ok());
+        if id.is_some_and(|id| id != mine && !runner_alive(id)) {
+            let _ = fs::remove_file(e.path());
+        }
+    }
+}
+
+/// "Queued" or "running" in the history, but nobody is working on it.
+fn is_lost(j: &Job) -> bool {
+    let since = |t: u64| now().saturating_sub(t);
+    let overdue = match j.status.as_str() {
+        "queued" => since(j.queued) > START_WITHIN,
+        "running" => since(j.started) > 10,
+        _ => false,
+    };
+    overdue && !runner_alive(j.id)
+}
+
+/// The background process couldn't even be started.
+pub fn could_not_start(id: u32, why: &str) {
+    fail(id, format!("could not start the download: {why}"));
 }
 
 pub fn get(id: u32) -> Option<Job> {
@@ -148,7 +238,7 @@ pub fn get(id: u32) -> Option<Job> {
 fn create(url: &str, dir: &str, rule: &str, ugoira: &str) -> Job {
     with_history(|h| {
         h.next_id = h.next_id.max(1);
-        let job = Job { id: h.next_id, url: url.into(), dir: dir.into(), rule: rule.into(), ugoira: ugoira.into(), status: "queued".into(), ..Job::default() };
+        let job = Job { id: h.next_id, url: url.into(), dir: dir.into(), rule: rule.into(), ugoira: ugoira.into(), status: "queued".into(), queued: now(), ..Job::default() };
         h.next_id += 1;
         h.jobs.push(job.clone());
         if h.jobs.len() > MAX_HISTORY {
@@ -225,7 +315,8 @@ pub fn cancel(id: u32) -> Result<(), String> {
         }
         Some(j) => Err(format!("job #{id} is already {}", j.status)),
     })?;
-    if pid != 0 {
+    // Only while its own process is there: after a restart the number may belong to any other program.
+    if pid != 0 && runner_alive(id) {
         kill_tree(pid);
     }
     Ok(())
@@ -555,6 +646,8 @@ pub fn run(id: u32, verbose: bool) -> Result<(), String> {
     if job.status != "queued" {
         return Ok(()); // cancelled before it started
     }
+    let _alive = Alive::hold(id);
+    sweep_locks(id);
     let settings = Settings::load().map_err(|e| fail(id, format!("settings.toml: {e}")))?;
     let resolved = settings.resolve(&job.url);
     let tool = paths::resolve_tool(&settings.general.gallery_dl);
@@ -773,6 +866,31 @@ mod tests {
         assert_eq!(first_file("", ""), "");
     }
 
+    /// In the test program's own data folder: a download whose process is gone is noticed, a running one is left alone.
+    #[test]
+    fn a_download_that_was_cut_off_is_noticed() {
+        let lost = create("https://x.test/a", "/dl", "", "");
+        let busy = create("https://x.test/b", "/dl", "", "");
+        let fresh = create("https://x.test/c", "/dl", "", "");
+        let holding = Alive::hold(busy.id).unwrap();
+        for id in [lost.id, busy.id] {
+            update(id, |j| {
+                j.status = "running".into();
+                j.pid = u32::MAX - 7;
+                j.started = now() - 3600;
+            });
+        }
+        let jobs = list();
+        let of = |id: u32| jobs.iter().find(|j| j.id == id).unwrap().clone();
+        assert_eq!((of(lost.id).status.as_str(), of(lost.id).pid), ("error", 0));
+        assert!(of(lost.id).error.contains("cut off") && of(lost.id).error.contains("Niffler"));
+        assert_eq!(of(busy.id).status, "running");
+        assert_eq!(of(fresh.id).status, "queued", "just put in the list: its process is only starting");
+        drop(holding);
+        assert!(list().iter().any(|j| j.id == busy.id && j.status == "error"));
+        with_history(|h| h.jobs.retain(|j| ![lost.id, busy.id, fresh.id].contains(&j.id)));
+    }
+
     #[test]
     fn the_running_text_counts_up() {
         assert_eq!(running_text(0, 0), "0 so far...");
@@ -943,7 +1061,8 @@ mod tests {
 
     #[test]
     fn ffmpeg_goes_first_on_the_path() {
-        let joined = path_with(Path::new("/opt/ffmpeg"), Some("/usr/bin:/bin".into()));
+        let before = std::env::join_paths(["/usr/bin", "/bin"]).unwrap();
+        let joined = path_with(Path::new("/opt/ffmpeg"), Some(before));
         let parts: Vec<_> = std::env::split_paths(&joined).collect();
         assert_eq!(parts[0], Path::new("/opt/ffmpeg"));
         assert_eq!(parts.len(), 3);
