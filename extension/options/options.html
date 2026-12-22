@@ -6,149 +6,144 @@
   <link rel="stylesheet" href="options.css">
 </head>
 <body>
-  <main>
-    <header>
-      <h1>Niffler settings</h1>
-      <p class="muted">Saved to <code id="path">...</code>. You can still edit that file by hand: your comments are kept when you save here.</p>
-    </header>
+  <nav>
+    <h1>Niffler</h1>
+    <a href="#t-downloads">Downloads</a>
+    <a href="#t-files">Files</a>
+    <a href="#t-logins">Logins</a>
+    <a href="#t-sites">Sites <span id="site-count" class="count"></span></a>
+    <a href="#t-programs">Programs</a>
+    <span id="version"></span>
+  </nav>
 
+  <main>
     <div id="banner" class="banner bad" hidden></div>
 
-    <section class="card">
-      <h2>General</h2>
-      <label class="field">
-        <span class="label">Download folder</span>
-        <span class="with-button"><input id="default-dir" type="text" spellcheck="false" title="Environment variables work here, for example %USERPROFILE%\Downloads on Windows or %HOME%/Downloads on Linux"><button id="browse-default" class="btn" type="button">Browse...</button></span>
+    <section id="t-downloads">
+      <label class="field" title="Where downloads go, unless a site rule says otherwise. Environment variables work here, for example %USERPROFILE%\Downloads on Windows or %HOME%/Downloads on Linux.">
+        <span class="label">Folder</span>
+        <span class="with-button"><input id="default-dir" type="text" spellcheck="false"><button id="browse-default" class="btn" type="button">Browse...</button></span>
       </label>
-      <div class="field">
-        <span class="label">Flags</span>
+      <div class="field top">
+        <span class="label" title="gallery-dl's options for every download. Site rules can add to them.">Flags</span>
         <div id="default-flags"></div>
       </div>
       <div class="field">
-        <span class="label">Files</span>
+        <span class="label" title="Pixiv's animations. What a plain Download does with them, and the formats used.">Pixiv ugoira</span>
         <span class="inline-fields">
-          <label class="check" title="Ticked: every file goes directly into the download folder. Unticked: gallery-dl makes its own sub-folders (site, artist, post ...) below it."><input id="flat-folders" type="checkbox"> No sub-folders</label>
-          <label class="check" title="Ticked: gallery-dl's first folder is the site (pixiv\artist\...). Unticked: the site folder is left out and the rest stays (artist\...), so you decide where each site goes with the download folder or a site rule. Already-downloaded files are still skipped."><input id="site-folder" type="checkbox"> Site folder <span class="muted">(pixiv\artist)</span></label>
-        </span>
-      </div>
-      <div class="field">
-        <span class="label">Folder button</span>
-        <span class="inline-fields">
-          <label class="check" title="The popup's Folder button shows the download in Yile (a file manager) instead of the system's: in a new tab of the Yile that's already open, or a new Yile window."><input id="use-yile" type="checkbox"> Show it in Yile</label>
-          <span id="yile-note" class="muted"></span>
-        </span>
-      </div>
-      <label class="field">
-        <span class="label">File names</span>
-        <input id="filename" type="text" spellcheck="false" placeholder="Empty = gallery-dl's own default, for example {id}_{num}.{extension}" title="gallery-dl's file name format. {id}, {num}, {title}, {filename} and {extension} are common; the available names differ by site.">
-      </label>
-      <div class="field">
-        <span class="label">Pixiv ugoira</span>
-        <span class="inline-fields">
-          <select id="ugoira" title="What a plain Download does with a Pixiv ugoira (an animation). Let Niffler decide: small ones (500 px and 60 frames at most) become an animated image, bigger ones a video. With any other choice the right-click menu on Pixiv can pick video or animated image for one download.">
+          <select id="ugoira" title="Let Niffler decide: small ones (500 px and 60 frames at most) become an animated image, bigger ones a video. With any other choice the right-click menu on Pixiv can pick video or animated image for one download.">
             <option value="auto">Let Niffler decide</option>
             <option value="video">Make a video</option>
             <option value="image">Make an animated image</option>
             <option value="zip">Keep the frames (ZIP)</option>
           </select>
-          <select id="ugoira-video" title="Which video format a video is. WebM looks better (gallery-dl encodes it by quality); MP4 plays almost everywhere.">
-            <option value="webm">WebM</option>
-            <option value="mp4">MP4</option>
-          </select>
-          <select id="ugoira-image" title="Which animated image. APNG keeps every colour and is saved as .png; GIF has 256 colours but plays everywhere.">
-            <option value="apng">APNG</option>
-            <option value="gif">GIF</option>
-          </select>
+          <label title="WebM looks better (gallery-dl encodes it by quality); MP4 plays almost everywhere.">Video
+            <select id="ugoira-video"><option value="webm">WebM</option><option value="mp4">MP4</option></select></label>
+          <label title="APNG keeps every colour and is saved as .png; GIF has 256 colours but plays everywhere.">Image
+            <select id="ugoira-image"><option value="apng">APNG</option><option value="gif">GIF</option></select></label>
         </span>
       </div>
-      <details>
-        <summary>Advanced</summary>
-        <label class="field"><span class="label">ffmpeg folder</span><input id="ffmpeg-dir" type="text" spellcheck="false" title="ffmpeg turns ugoira into a video or an animated image. Relative = next to Niffler; empty = look on PATH."></label>
-        <label class="field"><span class="label">gallery-dl program</span><input id="gallery-dl" type="text" spellcheck="false"></label>
-        <p class="muted">Relative paths are relative to the Niffler folder; a bare name like <code>gallery-dl</code> is looked up on PATH.</p>
-      </details>
     </section>
 
-    <section class="card" id="logins">
-      <h2>Logins</h2>
+    <section id="t-files" hidden>
       <div class="field">
-        <span class="label">Pixiv</span>
+        <span class="label">Folders</span>
         <span class="inline-fields">
-          <span id="pixiv-status" class="muted">...</span>
-          <button id="pixiv-login" class="btn primary" type="button">Log in to Pixiv</button>
-          <button id="pixiv-logout" class="btn" type="button" hidden>Log out</button>
+          <label title="Every file goes directly into the download folder. Otherwise gallery-dl makes its own sub-folders (site, artist, post ...) below it."><input id="flat-folders" type="checkbox"> No sub-folders</label>
+          <label title="gallery-dl's first folder is the site (pixiv\artist\...). Unticked: the site folder is left out and the rest stays (artist\...), so you decide where each site goes with the download folder or a site rule. Already-downloaded files are still skipped."><input id="site-folder" type="checkbox"> Site folder first</label>
         </span>
       </div>
-      <div id="pixiv-msg" class="muted"></div>
-      <p class="muted">Pixiv needs a login before gallery-dl can download from it. Niffler opens Pixiv's own login page in a new tab, and when you are done it finishes the login by itself. Your Pixiv password never goes through Niffler: only a token is kept, in Niffler's own <code>gallery-dl.conf</code>.</p>
-      <details>
+      <label class="field" title="gallery-dl's file name format. {id}, {num}, {title}, {filename} and {extension} are common; the available names differ by site.">
+        <span class="label">Names</span>
+        <input id="filename" type="text" spellcheck="false" placeholder="gallery-dl's own, for example {id}_{num}.{extension}">
+      </label>
+      <div class="field">
+        <span class="label" title="The Folder button in the popup">Folder button</span>
+        <span class="inline-fields">
+          <label title="Opens the folder in Yile (a file manager) instead of the system's: in a new tab of the Yile that's already open, or a new Yile window."><input id="use-yile" type="checkbox"> Show it in Yile</label>
+          <span id="yile-note" class="muted"></span>
+        </span>
+      </div>
+    </section>
+
+    <section id="t-logins" hidden>
+      <div class="field">
+        <span class="label" title="Pixiv needs a login before gallery-dl can download from it. Niffler opens Pixiv's own login page in a new tab and finishes the login by itself. Your password never goes through Niffler: only a token is kept, in Niffler's own gallery-dl.conf.">Pixiv</span>
+        <span class="inline-fields">
+          <button id="pixiv-login" class="btn" type="button">Log in to Pixiv</button>
+          <button id="pixiv-logout" class="btn" type="button" hidden>Log out</button>
+          <span id="pixiv-status" class="muted">...</span>
+          <span id="pixiv-msg" class="muted"></span>
+        </span>
+      </div>
+      <details class="more">
         <summary>Trouble logging in?</summary>
-        <label class="field"><span class="label">Login code</span>
-          <span class="with-button"><input id="pixiv-code" type="text" spellcheck="false" placeholder="Paste the code, or the whole callback?state=...&code=... address"><button id="pixiv-code-go" class="btn" type="button">Use code</button></span>
+        <label class="field" title="Start the login first. If the tab doesn't finish by itself, open the browser's developer tools (F12), Network tab, log in, and copy the code from the last callback?state=... request.">
+          <span class="label">Login code</span>
+          <span class="with-button"><input id="pixiv-code" type="text" spellcheck="false" placeholder="The code, or the whole callback?state=...&code=... address"><button id="pixiv-code-go" class="btn" type="button">Use code</button></span>
         </label>
-        <p class="muted">Start the login first. If the tab doesn't finish by itself, open the browser's developer tools (F12), Network tab, log in, and copy the <code>code</code> from the last <code>callback?state=...</code> request. It only lasts 30 seconds.</p>
-        <label class="field"><span class="label">Refresh token</span>
-          <span class="with-button"><input id="pixiv-token" type="text" spellcheck="false" autocomplete="off" placeholder="Already have one (for example from gallery-dl oauth:pixiv)? Paste it here"><button id="pixiv-token-go" class="btn" type="button">Save token</button></span>
+        <div class="hint">Start the login, then copy the code from the last <code>callback?state=...</code> request (F12, Network). It lasts 30 seconds.</div>
+        <label class="field" title="Already have one, for example from gallery-dl oauth:pixiv? Paste it here.">
+          <span class="label">Refresh token</span>
+          <span class="with-button"><input id="pixiv-token" type="text" spellcheck="false" autocomplete="off"><button id="pixiv-token-go" class="btn" type="button">Save token</button></span>
         </label>
       </details>
-    </section>
-
-    <section class="card" id="api-logins">
-      <h2>API keys</h2>
-      <p class="muted">e621, Gelbooru and rule34.xxx need an API key for some downloads (and for anything on your blacklist or behind a login). The key is kept in Niffler's own <code>gallery-dl.conf</code> and is never shown again after you save it.</p>
-      <div class="api-login" data-site="e621">
-        <div class="field">
-          <span class="label">e621</span>
-          <span class="inline-fields"><span class="muted api-status">...</span><button class="btn api-remove" type="button" hidden>Remove</button></span>
-        </div>
-        <label class="field"><span class="label">User name</span><input data-field="username" type="text" spellcheck="false" autocomplete="off" placeholder="Your e621 user name"></label>
-        <label class="field"><span class="label">API key</span>
-          <span class="with-button"><input data-field="api_key" type="password" spellcheck="false" autocomplete="off" placeholder="Made on e621: your profile, Manage API Access"><button class="btn api-save" type="button">Save</button></span>
-        </label>
-        <div class="muted api-msg"></div>
+      <div class="field api-login" data-site="e621">
+        <span class="label" title="Needed for some downloads, and for anything on your blacklist or behind a login. Kept in Niffler's own gallery-dl.conf and never shown again after you save it.">e621</span>
+        <span class="api-row">
+          <input data-field="username" type="text" spellcheck="false" autocomplete="off" placeholder="User name" title="Your e621 user name">
+          <input data-field="api_key" type="password" spellcheck="false" autocomplete="off" placeholder="API key" title="Made on e621: your profile, Manage API Access">
+          <button class="btn api-save" type="button">Save</button>
+          <button class="btn api-remove" type="button" hidden>Remove</button>
+          <span class="muted api-status">...</span>
+          <span class="muted api-msg"></span>
+        </span>
       </div>
-      <div class="api-login" data-site="gelbooru">
-        <div class="field">
-          <span class="label">Gelbooru</span>
-          <span class="inline-fields"><span class="muted api-status">...</span><button class="btn api-remove" type="button" hidden>Remove</button></span>
-        </div>
-        <label class="field"><span class="label">User ID</span><input data-field="user_id" type="text" inputmode="numeric" spellcheck="false" autocomplete="off" placeholder="The number on Gelbooru's account options page"></label>
-        <label class="field"><span class="label">API key</span>
-          <span class="with-button"><input data-field="api_key" type="password" spellcheck="false" autocomplete="off" placeholder="On the same options page, under API Access Credentials"><button class="btn api-save" type="button">Save</button></span>
-        </label>
-        <div class="muted api-msg"></div>
+      <div class="field api-login" data-site="gelbooru">
+        <span class="label" title="Needed for some downloads, and for anything on your blacklist or behind a login. Kept in Niffler's own gallery-dl.conf and never shown again after you save it.">Gelbooru</span>
+        <span class="api-row">
+          <input data-field="user_id" type="text" inputmode="numeric" spellcheck="false" autocomplete="off" placeholder="User ID" title="The number on Gelbooru's account options page">
+          <input data-field="api_key" type="password" spellcheck="false" autocomplete="off" placeholder="API key" title="On the same options page, under API Access Credentials">
+          <button class="btn api-save" type="button">Save</button>
+          <button class="btn api-remove" type="button" hidden>Remove</button>
+          <span class="muted api-status">...</span>
+          <span class="muted api-msg"></span>
+        </span>
       </div>
-      <div class="api-login" data-site="rule34">
-        <div class="field">
-          <span class="label">rule34.xxx</span>
-          <span class="inline-fields"><span class="muted api-status">...</span><button class="btn api-remove" type="button" hidden>Remove</button></span>
-        </div>
-        <label class="field"><span class="label">User ID</span><input data-field="user_id" type="text" inputmode="numeric" spellcheck="false" autocomplete="off" placeholder="The number on rule34.xxx's account options page"></label>
-        <label class="field"><span class="label">API key</span>
-          <span class="with-button"><input data-field="api_key" type="password" spellcheck="false" autocomplete="off" placeholder="On the same options page, under API Access Credentials"><button class="btn api-save" type="button">Save</button></span>
-        </label>
-        <div class="muted api-msg"></div>
+      <div class="field api-login" data-site="rule34">
+        <span class="label" title="Needed for some downloads, and for anything on your blacklist or behind a login. Kept in Niffler's own gallery-dl.conf and never shown again after you save it.">rule34.xxx</span>
+        <span class="api-row">
+          <input data-field="user_id" type="text" inputmode="numeric" spellcheck="false" autocomplete="off" placeholder="User ID" title="The number on rule34.xxx's account options page">
+          <input data-field="api_key" type="password" spellcheck="false" autocomplete="off" placeholder="API key" title="On the same options page, under API Access Credentials">
+          <button class="btn api-save" type="button">Save</button>
+          <button class="btn api-remove" type="button" hidden>Remove</button>
+          <span class="muted api-status">...</span>
+          <span class="muted api-msg"></span>
+        </span>
       </div>
     </section>
 
-    <section>
-      <div class="section-head">
-        <h2>Sites</h2>
-        <button id="add-site" class="btn primary" type="button">Add site</button>
+    <section id="t-sites" hidden>
+      <div class="site-tools">
+        <input id="try" type="text" placeholder="Paste a link to see which rule it gets" spellcheck="false">
+        <button id="add-site" class="btn primary" type="button" title="The first rule that matches a link wins">Add site</button>
       </div>
-      <p class="muted">The first rule that matches a link wins. Several patterns per rule are fine, separated by commas or spaces. They match the whole link: <code>*</code> = anything, <code>?</code> = one character. A rule's flags are added on top of the default flags unless you untick "Start from the default flags".</p>
-      <div id="sites"></div>
-      <div id="no-sites" class="empty" hidden>No site rules yet. Everything goes to the default folder with the default flags.</div>
-    </section>
-
-    <section class="card">
-      <h2>Try a link</h2>
-      <input id="try" type="text" placeholder="Paste a link to see which rule it would use" spellcheck="false">
       <div id="try-result" class="muted"></div>
+      <div id="sites"></div>
+      <div id="no-sites" class="empty" hidden>No site rules yet. A rule gives a site its own folder and flags.</div>
+    </section>
+
+    <section id="t-programs" hidden>
+      <label class="field" title="Relative paths are relative to the Niffler folder; a bare name like gallery-dl is looked up on PATH"><span class="label">gallery-dl</span><input id="gallery-dl" type="text" spellcheck="false"></label>
+      <label class="field" title="ffmpeg turns ugoira into a video or an animated image. Relative = next to Niffler; empty = looked up on PATH."><span class="label">ffmpeg folder</span><input id="ffmpeg-dir" type="text" spellcheck="false"></label>
+      <div class="field" title="You can edit it by hand too: your comments are kept when you save here.">
+        <span class="label">Settings file</span>
+        <span><code id="path">...</code></span>
+      </div>
     </section>
   </main>
 
-  <footer>
+  <footer hidden>
     <span id="dirty" class="muted"></span>
     <button id="revert" class="btn" type="button" disabled>Revert</button>
     <button id="save" class="btn primary" type="button" disabled>Save</button>

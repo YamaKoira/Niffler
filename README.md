@@ -5,7 +5,7 @@ Right-click anything shiny and Niffler collects the whole gallery with
 a Firefox add-on plus a small Rust program (`niffler`) that Firefox starts through native messaging.
 Windows and Arch Linux. Firefox only for now.
 
-Version 0.6.4: right-click download, a live count, Open and Folder buttons, a settings page with general settings and per-site rules, and Pixiv support (login, and ugoira as a video or an animated image, picked by size unless you choose).
+Version 0.6.5: right-click download, a live count, Open and Folder buttons, a settings page with general settings and per-site rules, and Pixiv support (login, and ugoira as a video or an animated image, picked by size unless you choose).
 
 ## What it does
 
@@ -30,7 +30,7 @@ Version 0.6.4: right-click download, a live count, Open and Folder buttons, a se
 - **Cancel** stops gallery-dl and everything it started. **Open** opens the first file of the download with its own program
   (the first new one; if you had them all, the first of those), so you can start browsing at once, and it works while the
   rest is still arriving. **Folder** shows the last saved file in its folder: in Explorer, or in
-  [Yile](https://github.com/YamaKoira/Yile) if you switch that on (*Settings*, General, *Folder button*: a new tab in the Yile
+  [Yile](https://github.com/YamaKoira/Yile) if you switch that on (*Settings*, Files, *Folder button*: a new tab in the Yile
   you have open, or a new Yile window; greyed out when Yile isn't installed).
 - **Status tab**: the add-on's and the core's versions (and whether either is a dev build), gallery-dl, ffmpeg, whether Yile
   is installed and used, and where the settings file is. The popup keeps one size whatever is open or loading, laid out
@@ -45,7 +45,8 @@ Open the settings page from the toolbar popup: the *Settings* tab. It edits `set
 your own comments and spacing are kept, and a backup of the previous file goes to `data/settings.backup.toml`.
 You can still edit the file by hand ("Open settings file").
 
-**General**
+The topics are on the left: Downloads, Files, Logins, Sites and Programs. Rest the pointer on a name or a choice for an
+explanation; *Save* comes up once something has changed.
 
 | setting | meaning |
 | --- | --- |
@@ -53,16 +54,17 @@ You can still edit the file by hand ("Open settings file").
 | Flags (`extra_args`) | gallery-dl options for every download. Toggles for the common ones (cookies from your browser, waiting between files or requests, ZIP/CBZ packing, metadata and tags); anything else goes in *Custom flags* and is kept as written |
 | Pixiv ugoira (`ugoira`, `ugoira_video`, `ugoira_image`) | what a plain Download does with an ugoira: *Let Niffler decide* (`auto`, the default: small ones become an animated image, bigger ones a video), make a video (`webm`, the default, or `mp4`), make an animated image (`apng`, the default, or `gif`), or keep the frames as a ZIP. Only in settings.toml: `ugoira_small_size = 500` and `ugoira_small_frames = 60`, what counts as small (longest side in pixels, and frames). `gif` is the older name of `image` and still works |
 | Folder button (`use_yile`) | *Show it in Yile*: Folder opens the download in [Yile](https://github.com/YamaKoira/Yile) instead of Explorer, when Yile is installed |
-| ffmpeg folder (`ffmpeg_dir`) | where ffmpeg is (under Advanced); `bin` next to Niffler on Windows, empty = look on PATH on Linux |
+| ffmpeg folder (`ffmpeg_dir`) | where ffmpeg is (under Programs); `bin` next to Niffler on Windows, empty = look on PATH on Linux |
 | No sub-folders (`flat_folders`) | every file goes directly into the folder (uses gallery-dl's `-D` instead of `-d`) |
-| Site folder (`site_folder`) | on (default): gallery-dl's folders start with the site (`pixiv\artist\...`). Off: the site folder is left out and the rest stays (`artist\...`), so the download folder or a site rule decides where each site goes. Niffler asks gallery-dl which site a link is (`gallery-dl -E`, offline) and passes `-o path-sub={"pixiv":""}`; skipping files you already have still works |
-| File names (`filename`) | gallery-dl's file name format, e.g. `{id}_{num}.{extension}`; empty = gallery-dl's default |
+| Site folder first (`site_folder`) | on (default): gallery-dl's folders start with the site (`pixiv\artist\...`). Off: the site folder is left out and the rest stays (`artist\...`), so the download folder or a site rule decides where each site goes. Niffler asks gallery-dl which site a link is (`gallery-dl -E`, offline) and passes `-o path-sub={"pixiv":""}`; skipping files you already have still works |
+| Names (`filename`) | gallery-dl's file name format, e.g. `{id}_{num}.{extension}`; empty = gallery-dl's default |
 | gallery-dl program (`gallery_dl`) | `bin\gallery-dl.exe` on Windows, `gallery-dl` from PATH on Linux |
 
-**Sites.** Add rules that match a link by pattern (`*` = anything, `?` = one character, matched against the whole
+**Sites.** A line per rule; click one to unfold it. Add rules that match a link by pattern (`*` = anything, `?` = one character, matched against the whole
 link, e.g. `*pixiv.net*`). The first matching rule wins. A rule can set its own folder, flags (added on top of the
 default flags, or on their own), file names, sub-folders and site folder; everything it leaves alone follows the
-general setting (including the ugoira choice). *Try a link* shows which rule a link would use, including your unsaved changes.
+general setting (including the ugoira choice). Paste a link in the box at the top to see which rule it gets, including your
+unsaved changes.
 
 Niffler runs gallery-dl with `--config-ignore` and reads **only its own** `gallery-dl.conf`, which sits next
 to `settings.toml`. Your own gallery-dl configuration is never touched. Site logins and tokens go in that file, or use
@@ -72,7 +74,7 @@ Windows: `%APPDATA%\Niffler\`. Linux: `~/.config/niffler/`.
 
 ## e621, Gelbooru and rule34.xxx
 
-In the settings page, under **API keys**, enter your e621 user name and API key, or your Gelbooru or rule34.xxx user ID and API key
+In the settings page, under **Logins**, enter your e621 user name and API key, or your Gelbooru or rule34.xxx user ID and API key
 (both are on the site's account options page, under API Access Credentials), and press *Save*. They go into
 Niffler's own `gallery-dl.conf` (`extractor.e621.username` / `password`, and `extractor.gelbooru.user-id` /
 `api-key` and `extractor.rule34.user-id` / `api-key`), and the key is never shown again. *Remove* deletes them. A leftover
