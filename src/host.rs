@@ -273,6 +273,13 @@ fn desktop_result(name: &str, path: &Path, result: io::Result<()>) -> Value {
 mod tests {
     use super::*;
 
+    /// make-release names the add-on's zip after the manifest, so the two numbers go up together.
+    #[test]
+    fn the_add_on_has_the_same_version() {
+        let manifest: serde_json::Value = serde_json::from_str(include_str!("../extension/manifest.json")).unwrap();
+        assert_eq!(manifest["version"], env!("CARGO_PKG_VERSION"));
+    }
+
     // None of these touch settings.toml or the job history: every message here is
     // answered (or refused) before anything is loaded or saved.
 
