@@ -3,9 +3,9 @@
 Right-click anything shiny and Niffler collects the whole gallery with
 [gallery-dl](https://github.com/mikf/gallery-dl). It is the gallery-dl sibling of Reynard:
 a Firefox add-on plus a small Rust program (`niffler`) that Firefox starts through native messaging.
-Windows and Arch Linux. Firefox only for now.
+Windows and Arch Linux. Firefox only for now. The Linux side is largely untested for now.
 
-Version 0.6.5: right-click download, a live count, Open and Folder buttons, a settings page with general settings and per-site rules, and Pixiv support (login, and ugoira as a video or an animated image, picked by size unless you choose).
+Version 0.6.6: right-click download, a live count, Open and Folder buttons, a settings page with general settings and per-site rules, and Pixiv support (login, and ugoira as a video or an animated image, picked by size unless you choose).
 
 ## What it does
 
@@ -114,11 +114,11 @@ The add-on needs the *webRequest* permissions for `app-api.pixiv.net` only to ca
 
 **Development copy** (separate add-on ID, host name, settings and history, so an installed Niffler is untouched):
 
-- Windows: `setup.bat`. Linux: `./setup.sh`.
+- Windows: `setup.bat`. Linux: `bash setup.sh`.
 - Then in Firefox: `about:debugging#/runtime/this-firefox`, *Load Temporary Add-on*, `dist-dev/extension/manifest.json`.
 - Remove it again with `uninstall.bat` (Windows) and by deleting `dist-dev` and `target-dev`.
 
-**Release:** `make-release.bat` / `./make-release.sh` builds into `release-out/`:
+**Release:** `make-release.bat` / `bash make-release.sh` builds into `release-out/`:
 `niffler(.exe)`, the installer and uninstaller, and `Niffler-extension-VERSION.zip` for addons.mozilla.org.
 It refuses to release a dev build.
 

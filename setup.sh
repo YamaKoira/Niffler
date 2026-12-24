@@ -31,7 +31,7 @@ cfg="${XDG_CONFIG_HOME:-$HOME/.config}/niffler/settings.toml"
 if [ ! -f dist-dev/settings.toml ] && [ -f "$cfg" ]; then cp "$cfg" dist-dev/settings.toml; fi
 
 echo "== Creating the dev add-on =="
-tools/make-dev-extension.sh dist-dev/extension "$DEV_EXT_ID" "$DEV_HOST"
+bash tools/make-dev-extension.sh dist-dev/extension "$DEV_EXT_ID" "$DEV_HOST"
 
 echo "== Registering the dev host with Firefox =="
 write_host_manifest "$DEV_HOST" "Niffler native host (dev)" "$PWD/dist-dev/niffler" "$DEV_EXT_ID" "yarn-dev@yile-yamakoira"
